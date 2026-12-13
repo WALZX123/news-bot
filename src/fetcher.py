@@ -26,6 +26,8 @@ from .config import RSSSource
 from .url_safety import UnsafeURLError, normalize_http_url, resolve_network_addresses
 
 logger = logging.getLogger('news_bot.fetcher')
+from .rss_policy import Deferred, permit, retry_seconds
+
 USER_AGENT = 'NewsBot/1.1 (RSS-only; Personal-Learning)'
 _rounds = 0
 
@@ -153,7 +155,7 @@ def _utc(now):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
-def _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadline, metrics):
+def _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadline, metrics, policy_path):
     url = source.url
     for hop in range(6):
         if time.monotonic() >= deadline:
@@ -174,15 +176,50 @@ def _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadlin
                     if ip == addresses[-1]:
                         raise
         connection._create_connection = pinned_connection
-        try:
-            connection.request('GET', parsed.path + ('?' + parsed.query if parsed.query else ''),
-                               headers={'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity'})
+        target = parsed.path + ('?' + parsed.query if parsed.query else '')
+        headers = {'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity'}
+
+        def check_status(response, pause):
+            retry = retry_seconds(response.getheader('Retry-After'))
+            if response.status in (401, 403, 429, 503) or retry:
+                pause[0] = max(pause[0], retry, 86400 if response.status in (401,403) else 3600)
+                raise Deferred('site_cooldown')
+
+        def robots(pause):
+            with closing(connection_type(parsed.hostname, port, timeout=remaining)) as probe:
+                probe._create_connection = pinned_connection
+                probe.request('GET', '/robots.txt', headers=headers)
+                reply = probe.getresponse()
+                check_status(reply, pause)
+                if reply.status in (404, 410):
+                    return ""
+                if reply.status != 200 or reply.getheader("Content-Encoding","identity") != "identity":
+                    raise Deferred("robots_unavailable")
+                data = reply.read(524289)
+                if len(data) > 524288 or b"<html" in data.lower():
+                    raise Deferred("robots_unavailable")
+                try:
+                    rules = data.decode("utf-8-sig")
+                except UnicodeError:
+                    raise Deferred("robots_unavailable") from None
+                if rules.strip() and not any(line.strip().lower().startswith("user-agent")
+                                             for line in rules.splitlines()) and any(
+                        line.partition("#")[0].strip() for line in rules.splitlines()):
+                    raise Deferred("robots_unavailable")
+                return rules
+
+        with permit(policy_path, parsed, target, deadline, robots) as pause, closing(connection):
+            connection.request('GET', target, headers=headers)
             response = connection.getresponse()
+            check_status(response, pause)
             if response.status in {301, 302, 303, 307, 308}:
                 location = response.getheader('Location')
                 if not location or hop == 5:
                     raise FetchError('redirect')
-                url = urljoin(url, location)
+                destination = urljoin(url, location)
+                if destination == url:
+                    raise FetchError('redirect')
+                url = destination
                 continue
             if response.status != 200:
                 raise FetchError('http_status')
@@ -217,16 +254,14 @@ def _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadlin
             if b'<!DOCTYPE' in body.upper() or b'<!ENTITY' in body.upper():
                 raise FetchError('xml_declaration')
             return feedparser.parse(body)
-        finally:
-            connection.close()
     raise FetchError('redirect')
 
 
 def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hours,
-                   max_response_bytes, deadline, now):
+                   max_response_bytes, deadline, now, policy_path):
     metrics = dict(requested=False, parsed=False, entries=0, error='', items=[])
     try:
-        feed = _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadline, metrics)
+        feed = _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadline, metrics, policy_path)
         if not feed.version or feed.bozo:
             raise FetchError('invalid_feed')
         metrics.update(parsed=True, entries=len(feed.entries))
@@ -249,7 +284,7 @@ def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hour
     except Exception as exc:
         metrics['error'] = ('url_policy' if isinstance(exc, UnsafeURLError) else
                             'timeout' if isinstance(exc, (TimeoutError, socket.timeout)) else
-                            str(exc) if isinstance(exc, FetchError) else 'transport_or_parse')
+                            str(exc) if isinstance(exc, (Deferred, FetchError)) else 'transport_or_parse')
         metrics['items'] = []
     try:
         pipe.send(metrics)
@@ -259,7 +294,7 @@ def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hour
 
 def fetch_source(source: RSSSource, timeout=15, *, allow_private_hosts=None,
                  max_news_age_hours=72, max_response_bytes=2097152, task_timeout=120,
-                 now=None, health_path=None, _deadline=None, _observations=None):
+                 now=None, health_path=None, _deadline=None, _observations=None, policy_path=None):
     """Fetch one source with a hard deadline; a valid empty feed is successful."""
     if (not isinstance(source, RSSSource) or not isinstance(source.name, str)
             or not source.name.strip() or len(source.name) > 128):
@@ -275,7 +310,8 @@ def fetch_source(source: RSSSource, timeout=15, *, allow_private_hosts=None,
     context = multiprocessing.get_context('spawn')
     receive, send = context.Pipe(duplex=False)
     process = context.Process(target=_source_worker, args=(send, source, timeout, allow_private_hosts,
-        max_news_age_hours, max_response_bytes, deadline, now), daemon=True)
+        max_news_age_hours, max_response_bytes, deadline, now,
+        Path(policy_path) if policy_path else _health_path(health_path).with_name("rss-access.sqlite3")), daemon=True)
     try:
         if time.monotonic() < deadline:
             process.start()

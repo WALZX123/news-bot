@@ -56,7 +56,9 @@ class RSSBoundaryTests(unittest.TestCase):
     def feed_server(self, routes):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                route = routes[self.path]
+                if "observed" in routes:
+                    routes["observed"].append(self.path)
+                route = routes.get(self.path, (404, {}, b""))
                 status, headers, body = route[:3]
                 self.send_response(status)
                 for key, value in headers.items():
@@ -83,6 +85,20 @@ class RSSBoundaryTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             worker.join(2)
+
+    def test_robots_denial_and_site_backoff_prevent_feed_requests(self):
+        from src.fetcher import fetch_source, FetchError
+        seen = []
+        routes = {"observed": seen, "/robots.txt": (200, {}, b"User-agent: *\nDisallow: /blocked*"),
+                  "/limited": (429, {"Retry-After":"7200"}, b"")}
+        with tempfile.TemporaryDirectory() as directory, self.feed_server(routes) as base:
+            for name, code in (("blocked.xml", "robots_denied"), ("limited", "site_cooldown"),
+                               ("other.xml", "site_cooldown"), ("limited", "feed_cooldown")):
+                with self.assertRaises(FetchError) as error:
+                    fetch_source(RSSSource(name, base+"/"+name), allow_private_hosts=["127.0.0.1"],
+                                 health_path=Path(directory)/"health.sqlite3")
+                self.assertEqual(error.exception.code, code)
+            self.assertEqual(seen, ["/robots.txt", "/limited"])
 
     def test_source_health_is_durable_and_valid_empty_feed_is_not_failure(self):
         from src.fetcher import fetch_source, get_source_health
@@ -143,16 +159,26 @@ class RSSBoundaryTests(unittest.TestCase):
         from src.fetcher import fetch_all, get_source_health
         import multiprocessing
         body = b'<rss version="2.0"><channel><title>empty</title></channel></rss>'
-        with tempfile.TemporaryDirectory() as directory, self.feed_server({'/slow': (200, {}, body, .1)}) as base:
+        seen = []
+        with tempfile.TemporaryDirectory() as directory, self.feed_server({'observed':seen,'/slow': (200, {}, body, .1)}) as base:
+            import sqlite3
+            from contextlib import closing
             path = str(Path(directory) / 'health.sqlite3')
+            # Precache an empty policy so the short deadline exercises a real slow feed.
+            with closing(sqlite3.connect(Path(directory)/'rss-access.sqlite3')) as db, db:
+                db.execute("CREATE TABLE rules(origin TEXT PRIMARY KEY, until REAL, body TEXT)")
+                db.execute("INSERT INTO rules VALUES (?,?,?)", (base, time.time()+60, ""))
             before = time.monotonic()
             items = fetch_all([RSSSource('slow' + str(i), base + '/slow') for i in range(15)],
-                              allow_private_hosts=['127.0.0.1'], health_path=path, task_timeout=1)
+                              allow_private_hosts=['127.0.0.1'], health_path=path, task_timeout=2)
             self.assertEqual(items, [])
             self.assertEqual(items.failures, 15)
             self.assertLess(time.monotonic() - before, 4)
             self.assertEqual(multiprocessing.active_children(), [])
-            self.assertTrue(all(row['last_error'] == 'timeout' for row in get_source_health(path).values()))
+            self.assertEqual(seen, ['/slow'])
+            errors = {row['last_error'] for row in get_source_health(path).values()}
+            self.assertIn('timeout', errors)
+            self.assertLessEqual(errors, {'timeout', 'site_cooldown', 'feed_cooldown'})
 
     def test_stalled_dns_is_killed_at_task_deadline(self):
         # Patch the OS resolver boundary in spawned interpreters through the

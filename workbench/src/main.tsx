@@ -69,6 +69,7 @@ const reasonNames: Record<string, string> = {
   keywords: '关键词筛选', low_interest: '兴趣分不足', similar_sent_or_batch: '标题与已有报道相似',
 };
 const issueNames: Record<string, string> = {
+  robots_denied:'站点禁止采集', robots_unavailable:'站点规则暂不可用', site_cooldown:'站点冷却中', feed_cooldown:'订阅访问间隔保护',
   timeout: '请求超时', http_status: '来源返回非成功状态', unsafe_url: '链接不符合采集规则',
   content_type: '响应不是订阅格式', content_encoding: '响应压缩格式不受支持', xml_declaration: 'XML 含不受支持的声明',
   invalid_feed: '无法解析订阅', analysis_failed: '模型分析失败', interrupted_send: '发送中断',

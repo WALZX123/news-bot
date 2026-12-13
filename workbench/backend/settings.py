@@ -335,10 +335,15 @@ def probe_source(path, data):
                                  allow_private_hosts=settings.allow_private_rss_hosts,
                                  max_news_age_hours=settings.max_news_age_hours,
                                  max_response_bytes=settings.rss_max_response_bytes, task_timeout=10,
+                                 policy_path=Path(path).resolve().parent / "runtime" / "rss-access.sqlite3",
                                  health_path=str(Path(directory) / "source-test.sqlite3"))
     except FetchError as error:
         reason = str(error).removeprefix("RSS source failed: ")
         detail = {
+            "robots_denied": "站点规则禁止采集，未请求订阅内容。",
+            "robots_unavailable": "无法确认站点规则，已暂停访问。",
+            "site_cooldown": "站点冷却中，请稍后再试。",
+            "feed_cooldown": "此订阅近期已请求，请至少间隔 30 分钟。",
             "content_type": "地址返回的内容类型不是 RSS 或 Atom。请检查是否填了普通网页。",
             "timeout": "请求超过试抓时限。请检查来源网络或稍后重试。",
             "http_status": "来源拒绝了请求或链接不存在。请检查订阅地址。",
