@@ -84,6 +84,20 @@ export function Research({request,selected,version}:{request:Request;selected:St
   function update(entry:Entry,patch:Partial<Entry>) {
     change({items:topic.items.map(i=>i===entry?{...i,...patch}:i)});
   }
+  async function exportSaved(kind:'docx'|'csv') {
+    if(!topic.id || dirty) return;
+    setBusy(true);
+    try {
+      const response = await fetch('/api/research/'+topic.id+'/export/'+kind+'?version='+topic.revision);
+      if(!response.ok) throw new Error(response.status===409?'版本有变化，请刷新后重新选择。':'导出失败，请稍后重试。');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = 'research-'+topic.id+'-v'+topic.revision+'.'+kind;
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+      setMessage('已生成第 '+topic.revision+' 版 '+kind.toUpperCase());
+    } catch(e) {setMessage((e as Error).message)} finally {setBusy(false)}
+  }
   async function save() {
     setBusy(true);setMessage('');
     try {
@@ -117,6 +131,9 @@ export function Research({request,selected,version}:{request:Request;selected:St
         <div className="research-bar"><button className="button primary" disabled={!topic.title.trim()} onClick={save}>保存选题</button>
           <button className="button secondary" onClick={()=>download(topic,false)}>导出 Markdown</button>
           <button className="button secondary" onClick={()=>download(topic,true)}>导出 JSON</button>
+          {(['docx','csv'] as const).map(kind=><button key={kind} className="button secondary" data-export={kind}
+            disabled={!topic.id || dirty} onClick={()=>exportSaved(kind)}>导出 {kind.toUpperCase()}</button>)}
+          {(!topic.id || dirty) && <small>保存后可下载 DOCX 和 CSV</small>}
           <span role="status">{message||(dirty?'未保存':'')}</span></div>
         <label>选题名称<input maxLength={160} value={topic.title} onChange={e=>change({title:e.target.value})}/></label>
         <label>进度<select value={topic.stage} onChange={e=>change({stage:e.target.value})}>{stages.map(s=><option key={s}>{s}</option>)}</select></label>

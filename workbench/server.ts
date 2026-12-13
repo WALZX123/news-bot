@@ -20,7 +20,9 @@ const contentTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
+const researchExport = /^\/research\/[0-9]+\/export\/(?:docx|csv)$/;
 const routes = [
+  { url: researchExport, methods: ['GET'] },
   { url: /^\/research$/, methods: ['GET','POST'] },
   { url: /^\/research\/(events|usage)$/, methods: ['GET'] },
   { url: /^\/(?:health|summary|news|sources|batches|reports|drafts|settings|automation|preview)$/, methods: ['GET'] },
@@ -95,7 +97,8 @@ const server = createServer(async (req, res) => {
           method, body, headers: { 'x-workbench-key': secret, 'content-type': 'application/json' },
           signal: AbortSignal.any([AbortSignal.timeout(path === '/editorial/send' ? 32000 : 20000), client.signal]),
         });
-        res.writeHead(upstream.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        const mime = researchExport.test(path) && upstream.ok ? 'application/octet-stream' : 'application/json; charset=utf-8';
+        res.writeHead(upstream.status, { 'Content-Type': mime, 'Cache-Control': 'no-store' });
         if (upstream.body) {
           const stream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
           await pipeline(stream, res);

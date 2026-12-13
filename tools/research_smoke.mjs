@@ -35,6 +35,10 @@ try {
   await until("document.body.innerText.includes('已保存到本机')");
   await until("document.querySelector('.research-bar button:nth-child(3)') && (document.querySelector('.research-bar button:nth-child(3)').click(),true)");
   await until("document.querySelector('.research-bar button:nth-child(2)') && (document.querySelector('.research-bar button:nth-child(2)').click(),true)");
+  for(const kind of ['docx','csv']){
+    await until(`document.querySelector('[data-export="${kind}"]:enabled') && (document.querySelector('[data-export="${kind}"]').click(),true)`);
+    await until(`document.querySelector('.research-bar [role=status]').textContent.includes('${kind.toUpperCase()}')`);
+  }
   await sleep(800);
   await send('Page.reload');
   await sleep(600);

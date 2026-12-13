@@ -60,4 +60,14 @@ def check(cfg, root, chrome):
         assert package["items"][0]["article"]["title"] == "Fixture"
         markdown = next(root.glob("news-research-*.md")).read_text(encoding="utf-8")
         assert "Fixture" in markdown and "https://example.org/fixture" in markdown
-        print("Research JSON and Markdown downloads verified")
+        import csv
+        from xml.etree import ElementTree
+        from zipfile import ZipFile
+        with ZipFile(next(root.glob("research-*.docx"))) as doc:
+            assert doc.testzip() is None
+            text = "".join(ElementTree.fromstring(doc.read("word/document.xml")).itertext())
+            assert "Fixture" in text and "报道时间线" in text
+        with next(root.glob("research-*.csv")).open(encoding="utf-8-sig", newline="") as data:
+            record, = csv.DictReader(data)
+            assert record["标题"] == "Fixture" and record["版本"] == "1"
+        print("Research JSON, Markdown, DOCX and CSV downloads verified")

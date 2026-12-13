@@ -80,6 +80,27 @@ reports:
         stack.enter_context(patch.object(service, "runtime", directory / "workbench"))
         self.client = stack.enter_context(TestClient(service.app, headers={"X-Workbench-Key": "fixture-internal"}))
 
+    def test_research_exports_require_current_revision(self):
+        import csv
+        from io import BytesIO, StringIO
+        from xml.etree import ElementTree
+        from zipfile import ZipFile
+
+        notes = '第一行，"引文"\n第二行 <说明> & 资料'
+        body = {"title": "  =1+1", "stage":"调查中", "notes":notes, "items":[]}
+        topic = self.client.post("/research", json=body).json()
+        base = f"/research/{topic['id']}/export/"
+        self.assertEqual(self.client.get(base+"csv?version=2").status_code, 409)
+        response = self.client.get(base+"csv?version=1")
+        row, = csv.DictReader(StringIO(response.content.decode("utf-8-sig")))
+        self.assertEqual(row["选题"], "'" + body["title"])
+        self.assertEqual(row["笔记"], notes)
+        with ZipFile(BytesIO(self.client.get(base+"docx?version=1").content)) as doc:
+            for name in doc.namelist():
+                ElementTree.fromstring(doc.read(name))
+            text = "".join(ElementTree.fromstring(doc.read("word/document.xml")).itertext())
+            self.assertIn("第二行 <说明> & 资料", text)
+
     def test_topic_revision_and_evidence(self):
         row = dict(id=12, title="厂区调整", summary="涉及 12 人", url="https://example.org/story",
                    processing_state="pending", skip_reason="", published_at=None, source="A", created_at=datetime.now())

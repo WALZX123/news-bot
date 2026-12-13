@@ -873,15 +873,27 @@ def persist_topic(topic, payload):
     return dict(json.loads(payload), id=identifier, revision=version, updated=stamp)
 
 
-def previous_evidence(identifier, version):
+def saved_research(identifier, version):
     # Never trust a snapshot supplied by the browser. Keep original editorial evidence stable.
     with draft_db() as db:
         row = db.execute("SELECT payload FROM research WHERE id=? AND workspace=? AND revision=?",
                          (identifier, research_workspace(), version)).fetchone()
     if not row:
         raise HTTPException(409, "选题已被其他页面修改，请先导出当前笔记，再刷新。")
+    return json.loads(row["payload"])
+
+
+def previous_evidence(identifier, version):
     return {(entry["news_id"], entry["revision"]): entry["article"]
-            for entry in json.loads(row["payload"])["items"]}
+            for entry in saved_research(identifier, version)["items"]}
+
+
+@app.get("/research/{identifier}/export/{kind}", dependencies=[Depends(authorize)])
+def export_topic(identifier: int, kind: Literal["docx", "csv"], version: int = Query(ge=1)):
+    from .research_export import MIME, csv_bytes, docx_bytes
+    topic = saved_research(identifier, version)
+    render = docx_bytes if kind == "docx" else csv_bytes
+    return Response(render(topic, version), media_type=MIME[kind], headers={"Cache-Control":"no-store"})
 
 
 @app.post("/research", dependencies=[Depends(authorize)])
