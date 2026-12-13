@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def check(cfg, root, chrome):
     conf = root / "fixture.yaml"
-    conf.write_text(json.dumps({"mysql": asdict(cfg)}), encoding="utf-8")
+    conf.write_text(json.dumps({"mysql": asdict(cfg), "rss_sources":[{"name":"wire","url":"https://example.org/feed"}]}), encoding="utf-8")
     ready = root / "ready.json"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

@@ -121,6 +121,24 @@ class RSSBoundaryTests(unittest.TestCase):
             self.assertEqual(health['/bad']['parse_success'], 0)
             self.assertTrue(all(row['fail'] == 1 for row in health.values()))
 
+    def test_health_calendar_is_weighted_and_empty_is_a_success(self):
+        from src.fetcher import _write_health, get_source_health
+        from datetime import timedelta
+        source = RSSSource("a", "https://example.org/rss")
+        now = datetime.now(timezone.utc)
+        success = dict(requested=True, parsed=True, entries=0, error="", items=[], elapsed_ms=12)
+        failure = dict(success, parsed=False, error="timeout", elapsed_ms=120)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "health.sqlite3"
+            _write_health([(source, success, now-timedelta(days=n)) for n in (31, 29, 6, 0)]
+                          + [(source, failure, now)], path)
+            data = get_source_health(path)["a"]
+            self.assertEqual(data["success"], 4)
+            self.assertEqual(data["periods"]["1"], dict(attempts=2,ok=1,empty=1,ms=132,returned=0))
+            self.assertEqual(data["periods"]["7"]["attempts"], 3)
+            self.assertEqual(data["periods"]["30"]["attempts"], 4)
+            self.assertEqual(data["last_ok"], now.isoformat())
+
     def test_slow_stream_is_killed_at_shared_deadline_without_orphan_workers(self):
         from src.fetcher import fetch_all, get_source_health
         import multiprocessing

@@ -23,7 +23,8 @@ type Summary = {
   recent: Article[]; series: Segment[]; archive: Segment[];
   configuration: { interval: number; start: number; end: number; interest: string };
 };
-type Source = { name: string; url: string | null; count: number; latest: string | null; checked: string | null; error: string | null;
+type PeriodStats = { attempts:number; ok:number; ms:number; empty:number; returned:number };
+type Source = { periods:Record<string,PeriodStats>; last_ok:string|null; name: string; url: string | null; count: number; latest: string | null; checked: string | null; error: string | null;
   entries: number | null; returned: number | null; successes: number | null; failures: number | null; recent_count: number; recent_sent: number };
 type Batch = { id: string; status: string; news_count: number; error_code: string; created_at: string; updated_at: string; attempts: number; failures: number };
 type Preview = { status?: string; markdown?: string; visible_links?: number; analyzed?: number; truncated?: boolean; recorded?: boolean; message?: string };
@@ -273,28 +274,42 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [sort, setSort] = useState('default');
+  const [period,setPeriod] = useState('7');
+  const stats = (row:Source) => row.periods[period];
+  const rate = (row:Source) => {const p=stats(row); return p ? p.ok/p.attempts : 2};
+  const duration = (row:Source) => {const p=stats(row); return p ? Math.round(p.ms/p.attempts) : -1};
   const term = search.trim().toLowerCase();
   const filtered = rows.filter(row => {
     const matches = !term || row.name.toLowerCase().includes(term) || (row.url && new URL(row.url).hostname.includes(term));
     const state = row.error ? 'error' : row.checked ? 'success' : 'unchecked';
     return matches && (status === 'all' || status === state);
   });
+  if (sort === 'slow') filtered.sort((a,b)=>duration(b)-duration(a));
+  if (sort === 'period') filtered.sort((a,b)=>rate(a)-rate(b));
   if (sort === 'volume') filtered.sort((a, b) => b.recent_count - a.recent_count);
   if (sort === 'reliability') filtered.sort((a, b) => (sourceReliability(a) ?? 2) - (sourceReliability(b) ?? 2));
   return <>
+    <section className="card" style={{padding:16,marginBottom:12}}>
+      <strong>来源健康 · {rows.length} 路</strong>　最近失败 {rows.filter(r=>r.error).length} 路　已入库但近 7 天无新增 {rows.filter(r=>r.count && !r.recent_count).length} 路
+      <p className="operation-note">按北京时间自然日统计。耗时包含启动、请求、解析和超时回收。空订阅计为成功，无样本显示 —。</p>
+      <label className="select-control"><select aria-label="健康统计周期" value={period} onChange={e=>setPeriod(e.target.value)}>
+        <option value="1">今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option>
+      </select><ChevronDown size={14}/></label>
+    </section>
     <div className="card filters">
       <label className="filter-search"><Search size={17} /><input aria-label="搜索订阅源" placeholder="搜索来源名或域名" value={search} maxLength={150} onChange={event => setSearch(event.target.value)} /></label>
       <label className="select-control"><ListFilter size={16} /><select aria-label="订阅源状态" value={status} onChange={event => setStatus(event.target.value)}>
         <option value="all">全部状态</option><option value="success">最近成功</option><option value="error">最近失败</option><option value="unchecked">暂无记录</option>
       </select><ChevronDown size={14} /></label>
       <label className="select-control"><select aria-label="订阅源排序" value={sort} onChange={event => setSort(event.target.value)}>
-        <option value="default">订阅顺序</option><option value="volume">近 7 天入库最多</option><option value="reliability">成功率从低到高</option>
+        <option value="default">订阅顺序</option><option value="volume">近 7 天入库最多</option><option value="reliability">累计成功率从低到高</option><option value="period">本期成功率从低到高</option><option value="slow">本期耗时从高到低</option>
       </select><ChevronDown size={14} /></label>
       <span className="filter-total">{digits(filtered.length)} / {digits(rows.length)} 路</span>
     </div>
-    {filtered.length ? <RecordTable headers={['来源','最近采集','累计成功率','近 7 天入库','最近入库','操作']}>
+    {filtered.length ? <RecordTable headers={['来源','最近采集','本期 / 累计成功率','近 7 天入库','最近入库','操作']}>
       {filtered.map(row => {
         const reliability = sourceReliability(row);
+        const sample = stats(row);
         return <tr key={row.name}>
           <td><div className="source-name"><span className="stat-icon amber"><Rss size={16} /></span>
             <div><button className="record-link" onClick={() => browse(row.name)} title={'查看 ' + row.name + ' 的新闻'}>{row.name}</button>
@@ -302,10 +317,13 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
           <td><span className={'badge ' + (row.error ? 'red' : row.checked ? 'green' : 'neutral')} title={row.error || undefined}><i />
             {row.error ? issueNames[row.error] || '采集异常' : !row.checked ? '暂无抓取记录' : row.returned === 0 ? '源可用 · 无合格条目' : '最近抓取成功'}</span>
             {row.checked && <div className="operation-note">{fmt(row.checked, true)} · 合格 {digits(row.returned ?? 0)}</div>}</td>
-          <td>{reliability === null ? '—' : <>{new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:1}).format(reliability)}
+          <td>{sample ? <><strong>{(100*rate(row)).toFixed(1)}% · {sample.ok}/{sample.attempts} 次</strong>
+            <div className="operation-note">平均 {duration(row)} ms · 空源 {sample.empty} 次 · 合格 {sample.returned} 条</div></> : <div>本期 —</div>}
+            累计 {reliability === null ? '—' : <>{new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:1}).format(reliability)}
             <div className="operation-note">{digits(row.successes ?? 0)} / {digits((row.successes ?? 0) + (row.failures ?? 0))} 次</div></>}</td>
           <td>{digits(row.recent_count)} 条<div className="operation-note">其中已推送 {digits(row.recent_sent)} · 总入库 {digits(row.count)}</div></td>
-          <td>{fmt(row.latest, true)}</td>
+          <td>{fmt(row.latest, true)}
+            <div className="operation-note">{row.last_ok ? '最近成功 '+fmt(row.last_ok,true) : '近 30 天无成功记录'}</div></td>
           <td><div className="editorial-actions"><button className="button secondary" onClick={() => edit(row)}>编辑</button>
             {external(row.url) && <a className="icon-button" aria-label={'打开 ' + row.name + ' 的 RSS'} href={external(row.url)} target="_blank" rel="noreferrer"><ArrowUpRight size={17} /></a>}</div></td>
         </tr>;

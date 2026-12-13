@@ -118,6 +118,39 @@ reports:
             self.assertEqual(self.client.get("/research").json()[0]["items"][0]["quote"], "12 人")
         self.assertEqual(self.client.get("/research/usage").json()["rows"], [])
 
+    def test_concurrent_events_share_work_and_cache_invalidation_wins(self):
+        import asyncio
+
+        async def exercise():
+            started = asyncio.Event()
+            release = asyncio.Event()
+
+            async def load(*args):
+                started.set()
+                await release.wait()
+                return ["fixture"]
+
+            with patch.object(service, "load_events", side_effect=load) as loader:
+                jobs = [asyncio.create_task(service.research_events("topic")) for _ in range(20)]
+                await asyncio.wait_for(started.wait(), timeout=2)
+                jobs[0].cancel()
+                release.set()
+                results = await asyncio.gather(*jobs, return_exceptions=True)
+                self.assertEqual(results[1:], [["fixture"]] * 19)
+                self.assertEqual(loader.await_count, 1)
+                self.assertFalse(service.app.state.event_queries)
+
+            started.clear()
+            release.clear()
+            pending = asyncio.create_task(service.cached("sources", 5, load))
+            await asyncio.wait_for(started.wait(), timeout=2)
+            service.invalidate_news()
+            release.set()
+            await pending
+            self.assertIsNone(service.app.state.cache["sources"][1])
+
+        self.client.portal.call(exercise)
+
     def settings(self):
         response = self.client.get("/settings")
         self.assertEqual(200, response.status_code)

@@ -43,6 +43,9 @@ try {
   await send('Page.reload');
   await sleep(600);
   await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
+  await until("(location.hash='sources',true)");
+  await until("document.querySelector('[aria-label=健康统计周期]') && document.body.innerText.includes('wire')");
+  console.log('Source health view OK');
   console.log('Chrome: event selection, topic save and reload OK');
 } finally {
   socket.send(JSON.stringify({id:++seq,method:'Browser.close'}));

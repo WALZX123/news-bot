@@ -67,6 +67,9 @@ async def lifespan(application: FastAPI):
     application.state.preview = {"status": "idle"}
     application.state.preview_task = None
     application.state.article_jobs = set()
+    application.state.event_queries = {}
+    application.state.event_revision = 0
+    application.state.event_slots = asyncio.Semaphore(2)
     application.state.collect_task = None
     application.state.collect_job = {"status": "idle"}
     application.state.report_job = {"status": "idle"}
@@ -82,6 +85,8 @@ async def lifespan(application: FastAPI):
     try:
         yield
     finally:
+        if application.state.event_queries:
+            await asyncio.gather(*application.state.event_queries.values(), return_exceptions=True)
         await database.close()
 
 
@@ -124,12 +129,13 @@ async def cached(name, ttl, load, *, refresh=False):
     lock, _, _ = cache[name]
     requested = loop.time()
     async with lock:
-        _, value, expires = cache[name]
+        snapshot = cache[name]
+        _, value, expires = snapshot
         if value is not None and loop.time() < expires and (not refresh or expires - ttl >= requested):
             return value
         revision = app.state.config_revision
         value = await load()
-        if revision == app.state.config_revision:
+        if revision == app.state.config_revision and cache[name] is snapshot:
             cache[name] = (lock, value, loop.time() + ttl)
         return value
 
@@ -315,6 +321,7 @@ async def insert_news(data: NewsInput):
 
 
 def invalidate_news():
+    app.state.event_revision += 1
     for name, (lock, _, _) in app.state.cache.items():
         app.state.cache[name] = (lock, None, 0.0)
 
@@ -384,6 +391,7 @@ async def load_sources():
             "name": source.name, "url": safe_url(source.url),
             "count": news.get("count", 0), "latest": iso(news.get("latest")),
             "recent_count": news.get("recent_count", 0), "recent_sent": news.get("recent_sent", 0),
+            "periods": health.get("periods", {}), "last_ok": health.get("last_ok"),
             "checked": health.get("last_attempt"), "error": health.get("last_error"),
             "entries": health.get("entries"), "returned": health.get("returned"),
             "successes": health.get("success"), "failures": health.get("fail"),
@@ -836,14 +844,40 @@ async def usage_totals():
 
 @app.get("/research/events", dependencies=[Depends(authorize)])
 async def research_events(q: str = Query("", max_length=80)):
+    # One in-flight lookup per keyword, no retained search history.
+    queries = app.state.event_queries
+    key = (app.state.event_revision, q)
+    if key not in queries:
+        if len(queries) >= 16:
+            raise HTTPException(503, "检索请求较多，请稍后再试。")
+
+        async def lookup():
+            try:
+                async with app.state.event_slots:
+                    return await load_events(q)
+            finally:
+                if queries.get(key) is asyncio.current_task():
+                    del queries[key]
+
+        task = asyncio.create_task(lookup())
+        # Observe failures even if the last HTTP client disconnected.
+        task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        queries[key] = task
+    return await asyncio.shield(queries[key])
+
+
+async def load_events(q):
     async with news_db() as cursor:
         await cursor.execute(f"""SELECT {COLUMNS} FROM news_items
             WHERE COALESCE(skip_reason,'') NOT LIKE %s
               AND (%s='' OR LOCATE(%s,title)>0 OR LOCATE(%s,summary)>0)
             ORDER BY id DESC LIMIT 100""", (ARCHIVE_PATTERN, q, q, q))
         rows = await cursor.fetchall()
-    groups = await asyncio.to_thread(event_groups, rows)
-    return [[article(row) for row in group] for group in groups]
+    return await asyncio.to_thread(render_events, rows)
+
+
+def render_events(rows):
+    return [[article(row) for row in group] for group in event_groups(rows)]
 
 
 @app.get("/research", dependencies=[Depends(authorize)])

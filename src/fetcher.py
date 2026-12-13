@@ -62,30 +62,66 @@ def get_source_health(health_path=None):
         conn.row_factory = sqlite3.Row
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_health'").fetchone():
             return {}
-        return {row['name']: {key: row[key] for key in row.keys() if key != 'name'}
-                for row in conn.execute('SELECT * FROM source_health')}
+        result = {row['name']: dict(row) for row in conn.execute('SELECT * FROM source_health')}
+        for data in result.values():
+            data.pop('name')
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='source_daily'").fetchone():
+            return result
+        today = datetime.now(BEIJING).date()
+        for row in conn.execute('SELECT * FROM source_daily WHERE day BETWEEN ? AND ?',
+                                ((today-timedelta(days=29)).isoformat(), today.isoformat())):
+            data = result.get(row['name'])
+            if data is None:
+                continue
+            age = (today - datetime.fromisoformat(row['day']).date()).days
+            for days in (1, 7, 30):
+                if age < days:
+                    period = data.setdefault('periods', {}).setdefault(str(days), dict(attempts=0, ok=0, ms=0, empty=0, returned=0))
+                    for key in period:
+                        period[key] += row[key]
+            if row['last_ok']:
+                data['last_ok'] = max(data.get('last_ok', ''), row['last_ok'])
+        return result
 
 
-def _record_health(source, metrics, now, health_path):
+BEIJING = timezone(timedelta(hours=8))
+
+
+def _write_health(records, health_path):
     path = _health_path(health_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    success = int(not metrics['error'])
+    totals, daily = [], []
+    for source, metrics, now in records:
+        success = int(not metrics['error'])
+        empty = int(success and metrics['parsed'] and not metrics['entries'])
+        count = len(metrics['items'])
+        totals.append((source.name, success, 1-success, empty, int(metrics['requested']),
+                       int(metrics['parsed']), metrics['error'], now.isoformat(), count, metrics['entries']))
+        daily.append((source.name, now.astimezone(BEIJING).date().isoformat(), 1, success,
+                      metrics['elapsed_ms'], empty, count, now.isoformat() if success else ''))
     with closing(sqlite3.connect(path, timeout=2)) as conn, conn:
         conn.execute('''CREATE TABLE IF NOT EXISTS source_health (
             name TEXT PRIMARY KEY, success INTEGER NOT NULL, fail INTEGER NOT NULL,
             empty INTEGER NOT NULL, request_success INTEGER NOT NULL, parse_success INTEGER NOT NULL,
             last_error TEXT NOT NULL, last_attempt TEXT NOT NULL, returned INTEGER NOT NULL,
             entries INTEGER NOT NULL)''')
-        conn.execute('''INSERT INTO source_health VALUES (?,?,?,?,?,?,?,?,?,?)
+        conn.executemany('''INSERT INTO source_health VALUES (?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(name) DO UPDATE SET success=success+excluded.success,
             fail=fail+excluded.fail, empty=empty+excluded.empty,
             request_success=request_success+excluded.request_success,
             parse_success=parse_success+excluded.parse_success,
             last_error=excluded.last_error, last_attempt=excluded.last_attempt,
             returned=excluded.returned, entries=excluded.entries''',
-            (source.name, success, 1-success, int(metrics['parsed'] and not metrics['entries']),
-             int(metrics['requested']), int(metrics['parsed']), metrics['error'], now.isoformat(),
-             len(metrics['items']), metrics['entries']))
+            totals)
+        conn.execute('''CREATE TABLE IF NOT EXISTS source_daily (
+            name TEXT, day TEXT, attempts INTEGER, ok INTEGER, ms INTEGER, empty INTEGER,
+            returned INTEGER, last_ok TEXT, PRIMARY KEY(day,name))''')
+        conn.executemany('''INSERT INTO source_daily VALUES (?,?,?,?,?,?,?,?)
+            ON CONFLICT(day,name) DO UPDATE SET attempts=attempts+1, ok=ok+excluded.ok,
+            ms=ms+excluded.ms, empty=empty+excluded.empty, returned=returned+excluded.returned,
+            last_ok=MAX(last_ok,excluded.last_ok)''', daily)
+        conn.execute('DELETE FROM source_daily WHERE day < ?',
+                     ((datetime.now(BEIJING).date()-timedelta(days=89)).isoformat(),))
 
 
 @dataclass
@@ -223,7 +259,7 @@ def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hour
 
 def fetch_source(source: RSSSource, timeout=15, *, allow_private_hosts=None,
                  max_news_age_hours=72, max_response_bytes=2097152, task_timeout=120,
-                 now=None, health_path=None, _deadline=None):
+                 now=None, health_path=None, _deadline=None, _observations=None):
     """Fetch one source with a hard deadline; a valid empty feed is successful."""
     if (not isinstance(source, RSSSource) or not isinstance(source.name, str)
             or not source.name.strip() or len(source.name) > 128):
@@ -233,6 +269,7 @@ def fetch_source(source: RSSSource, timeout=15, *, allow_private_hosts=None,
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
             raise ValueError('RSS resource limit is invalid')
     now = _utc(now)
+    started = time.monotonic()
     deadline = min(_deadline or float('inf'), time.monotonic() + task_timeout)
     metrics = dict(requested=False, parsed=False, entries=0, error='timeout', items=[])
     context = multiprocessing.get_context('spawn')
@@ -259,8 +296,12 @@ def fetch_source(source: RSSSource, timeout=15, *, allow_private_hosts=None,
                 process.kill()
                 process.join(timeout=.25)
             process.close()
+    metrics["elapsed_ms"] = round((time.monotonic() - started) * 1000)
     try:
-        _record_health(source, metrics, now, health_path)
+        if _observations is None:
+            _write_health([(source, metrics, now)], health_path)
+        else:
+            _observations.append((source, metrics, now))
     except (OSError, sqlite3.Error):
         logger.error('RSS source health persistence failed')
         raise FetchError('RSS source health persistence failed', code="health_storage") from None
@@ -286,9 +327,10 @@ def fetch_all(sources, timeout=15, *, allow_private_hosts=None, max_news_age_hou
         raise ValueError('At most 100 RSS sources are allowed')
     deadline = time.monotonic() + task_timeout
     executor = ThreadPoolExecutor(max_workers=min(len(sources), 10))
+    observations = [[] for _ in sources]
     futures = {executor.submit(fetch_source, source, timeout, allow_private_hosts=allow_private_hosts,
         max_news_age_hours=max_news_age_hours, max_response_bytes=max_response_bytes,
-        task_timeout=task_timeout, now=now, health_path=health_path, _deadline=deadline): index
+        task_timeout=task_timeout, now=now, health_path=health_path, _deadline=deadline, _observations=observations[index]): index
         for index, source in enumerate(sources)}
     batches, errors = {}, {}
     try:
@@ -301,6 +343,12 @@ def fetch_all(sources, timeout=15, *, allow_private_hosts=None, max_news_age_hou
         logger.warning('RSS batch deadline exceeded')
     finally:
         executor.shutdown(wait=True, cancel_futures=True)
+    records = [record for slot in observations for record in slot]
+    if records:
+        try:
+            _write_health(records, health_path)
+        except (OSError, sqlite3.Error):
+            logger.error("RSS health write failed, keeping collected news")
     by_url, source_sets = {}, {}
     for index in sorted(batches):
         for item in batches[index]:
@@ -311,7 +359,10 @@ def fetch_all(sources, timeout=15, *, allow_private_hosts=None, max_news_age_hou
     _rounds += 1
     logger.info('RSS batch completed: %d unique articles', len(by_url))
     if _rounds % 10 == 0:
-        _print_health_report(health_path)
+        try:
+            _print_health_report(health_path)
+        except (OSError, sqlite3.Error):
+            logger.warning("RSS health summary unavailable")
     failures = [{"source": source.name, "code": errors.get(index, "timeout")}
                 for index, source in enumerate(sources) if index not in batches]
     return FetchBatch(by_url.values(), failures=len(failures), failed_sources=failures)

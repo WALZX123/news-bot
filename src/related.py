@@ -76,6 +76,7 @@ class Headline:
     quarters: frozenset[str]
     roundup: bool
     review: bool
+    numbers: tuple[str, ...]
 
 
 def _headline(text):
@@ -91,7 +92,8 @@ def _headline(text):
     quarters = frozenset((hit.group(1) or hit.group(2)).translate(_QUARTER_NUMBERS)
                          for hit in _QUARTER.finditer(normalized))
     return Headline(" ".join(re.findall(r"\w+", normalized)), action, products, entities,
-                    frozenset(_YEAR.findall(normalized)), quarters, roundup, bool(_REVIEW.search(normalized)))
+                    frozenset(_YEAR.findall(normalized)), quarters, roundup, bool(_REVIEW.search(normalized)),
+                    tuple(re.findall(r"\d+", normalized)))
 
 
 def _match(left, right):
@@ -115,7 +117,7 @@ def _match(left, right):
     if min(len(left.text.replace(" ", "")), len(right.text.replace(" ", ""))) < 12:
         return None
     threshold = 0.85 if left.entities & right.entities else 0.93
-    if re.findall(r"\d+", left.text) != re.findall(r"\d+", right.text):
+    if left.numbers != right.numbers:
         return None
     matcher = SequenceMatcher(None, left.text, right.text, autojunk=False)
     if matcher.quick_ratio() >= threshold and matcher.ratio() >= threshold:
@@ -197,13 +199,14 @@ def event_groups(rows):
         stamp = article_time(row)
         title = _headline(row["title"])
         identity = original_identity(row["url"])
-        for when, anchor, url, items in groups:
+        key = title_key(row["title"])
+        for when, anchor, url, anchor_key, items in groups:
             if not stamp or not when or abs(stamp - when) > EVENT_WINDOW:
                 continue
-            if ((identity and identity == url) or (not title.roundup and title_key(row["title"]) == title_key(items[0]["title"]))
+            if ((identity and identity == url) or (not title.roundup and key == anchor_key)
                     or _match(title, anchor)):
                 items.append(row)
                 break
         else:
-            groups.append((stamp, title, identity, [row]))
-    return [items for _, _, _, items in groups]
+            groups.append((stamp, title, identity, key, [row]))
+    return [items for _, _, _, _, items in groups]
