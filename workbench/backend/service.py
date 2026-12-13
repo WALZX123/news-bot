@@ -521,7 +521,7 @@ async def _collect_editorial(settings):
     try:
         from main import run_once
         storage = await editorial_storage(settings)
-        result = await asyncio.to_thread(run_once, config=settings, storage=storage, fetch_only=True, enrich=True)
+        result = await asyncio.to_thread(run_once, config=settings, storage=storage, fetch_only=True)
         app.state.collect_job = {k: result[k] for k in (
             "status", "message", "fetched", "inserted", "errors", "summaries", "stages", "model_usage"
         ) if k in result}

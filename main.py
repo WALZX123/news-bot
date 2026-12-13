@@ -36,32 +36,7 @@ def run_once(config_path=None, *, config=None, storage=None, storage_provider=No
                 storage = storage_provider(config.mysql)
             if storage is None:
                 storage = Storage(config.mysql)
-        result = run_pipeline(config, storage=storage, fetch_only=fetch_only, now=now, trace=trace)
-        if enrich and config.auto_summarize and result['status'] != 'busy':
-            from src import analyzer
-            from src.editorial import summarize_recent
-            usage = list(result.get("model_usage", []))
-            try:
-                with trace.stage("summaries") as step, analyzer.model_budget(config.ai):
-                    metrics = {}
-                    try:
-                        result["summaries"] = summarize_recent(config, storage, metrics=metrics)
-                        step.update(metrics, generated=result["summaries"])
-                    finally:
-                        result["model_usage"] = usage + analyzer.get_model_usage()
-                    if metrics.get("failed"):
-                        step.update(status="partial" if result["summaries"] else "failed",
-                                    code=(metrics.get("error_codes") or ["summary_failed"])[0])
-                        result["errors"] += metrics["failed"]
-                        result["summary_error"] = True
-                    elif not metrics.get("attempted"):
-                        step.update(status="skipped", code="no_pending_summaries")
-            except Exception as error:
-                logger.warning("Article summary task failed (%s)", type(error).__name__)
-                result["summary_error"] = True
-                result["errors"] += 1
-            if result.get("summary_error") and result["status"] in {"succeeded", "skipped"}:
-                result.update(status="partial", message="本轮已保存可用结果，部分摘要生成失败。")
+        result = run_pipeline(config, storage=storage, fetch_only=fetch_only, enrich=enrich, now=now, trace=trace)
         return result
     except Exception:
         logger.error('Task dependency failed; details are withheld from public output')

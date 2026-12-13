@@ -94,6 +94,43 @@ class DurablePipelineTests(unittest.TestCase):
         self.assertEqual(result['sent'],1)
         self.assertEqual(self.store.get_recent_sent_titles(self.now),['Novel semiconductor announcement'])
 
+    def test_collection_and_closed_window_do_not_start_model_stages(self):
+        self.seed()
+        self.config.auto_summarize = True
+        with patch("src.editorial.summarize_recent") as summaries, patch("src.reports.run_reports") as reports:
+            self.assertEqual(self.run_once(fetch_only=True, enrich=True)["status"], "succeeded")
+            self.assertEqual(self.run_once(enrich=True, now=self.now + timedelta(hours=12))["status"], "waiting")
+            reports.assert_not_called()
+            summaries.assert_not_called()
+        self.sdk.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_collection_outcomes_and_cli_failure(self):
+        with patch("src.fetcher.fetch_all", side_effect=TimeoutError):
+            self.assertEqual(self.run_once(fetch_only=True)["status"], "failed")
+            with patch("main.load_config", return_value=self.config), patch("main.Storage", return_value=self.store), \
+                    patch("main.setup_logging"), patch("builtins.print"):
+                self.assertEqual(main.main(["--fetch-only"]), 1)
+        with patch.object(self.store, "ingest_news", side_effect=OSError):
+            self.assertEqual(self.run_once(fetch_only=True)["status"], "failed")
+        self.config.rss_sources = [object(), object()]
+        for failures, expected in [(2, "failed"), (1, "partial"), (0, "succeeded")]:
+            with patch("src.fetcher.fetch_all", return_value=FetchBatch(failures=failures)):
+                self.assertEqual(self.run_once(fetch_only=True)["status"], expected)
+
+    def test_summary_cannot_restart_exhausted_analysis_budget(self):
+        self.seed()
+        self.config.config_path = str(Path(self.db.path).with_name("config.yaml"))
+        self.config.auto_summarize = True
+        self.config.ai.api_key = "fixture-model"
+        self.config.ai.max_calls = 1
+        with patch("src.editorial.utc", return_value=self.now):
+            result = self.run_once(enrich=True)
+        self.assertEqual(result["sent"], 1)
+        self.assertTrue(result["summary_error"])
+        self.assertEqual(self.sdk.return_value.create.call_count, 1)
+        self.assertEqual(len(result["model_usage"]), 1)
+
     def test_trace_records_failed_source_and_summary_model_usage(self):
         self.seed()
         self.config.config_path = str(Path(self.db.path).with_name("config.yaml"))
@@ -108,7 +145,8 @@ class DurablePipelineTests(unittest.TestCase):
             usage=SimpleNamespace(input_tokens=17, output_tokens=9))
         fetched = FetchBatch(failures=1, failed_sources=[{"source": "Fixture RSS", "code": "timeout"}])
         with patch("src.fetcher.fetch_all", return_value=fetched), patch("src.editorial.utc", return_value=self.now):
-            result = self.run_once(fetch_only=True, enrich=True)
+            with patch.object(self.store, "get_pending_news", return_value=[]):
+                result = self.run_once(enrich=True)
         stages = {step["stage"]: step for step in result["stages"]}
         self.assertEqual("partial", stages["collection"]["status"])
         self.assertEqual([{"source": "Fixture RSS", "code": "timeout"}], stages["collection"]["failed_sources"])

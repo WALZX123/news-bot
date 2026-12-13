@@ -210,7 +210,29 @@ def _deliver(config, storage, batch, analysis, included_ids, clock, now, result,
                           errors=result["errors"] + 1)
 
 
-def run_pipeline(config, *, storage=None, fetch_only=False, now=None, trace=None):
+def _summarize_recent(config, storage, result, trace):
+    from .editorial import summarize_recent
+    try:
+        with trace.stage("summaries") as step:
+            metrics = {}
+            result["summaries"] = summarize_recent(config, storage, metrics=metrics)
+            step.update(metrics, generated=result["summaries"])
+            if metrics.get("failed"):
+                step.update(status="partial" if result["summaries"] else "failed",
+                            code=(metrics.get("error_codes") or ["summary_failed"])[0])
+                result["errors"] += metrics["failed"]
+                result["summary_error"] = True
+            elif not metrics.get("attempted"):
+                step.update(status="skipped", code="no_pending_summaries")
+    except Exception as error:
+        logger.warning("Article summary task failed (%s)", type(error).__name__)
+        result["summary_error"] = True
+        result["errors"] += 1
+    if result.get("summary_error") and result["status"] in {"succeeded", "skipped"}:
+        result.update(status="partial", message="本轮已保存可用结果，部分摘要生成失败。")
+
+
+def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=None, trace=None):
     clock = utc(now)
     trace = trace or RunTrace()
     result = dict(status='skipped',message='没有待处理新闻',fetched=0,inserted=0,
@@ -224,6 +246,7 @@ def run_pipeline(config, *, storage=None, fetch_only=False, now=None, trace=None
             storage.assert_pipeline_lock()
             storage.ensure_runtime_ready()
             storage.recover_inflight(clock)
+        collection_failed = False
         try:
             with trace.stage("collection") as step:
                 fetched = fetcher.fetch_all(config.rss_sources,config.request_timeout,
@@ -237,7 +260,8 @@ def run_pipeline(config, *, storage=None, fetch_only=False, now=None, trace=None
                 failures = getattr(fetched, "failures", 0)
                 result["errors"] += failures
                 if failures:
-                    step.update(status="partial", code="rss_failed", failed_sources=getattr(fetched, "failed_sources", []))
+                    collection_failed = failures == len(config.rss_sources)
+                    step.update(status="failed" if collection_failed else "partial", code="rss_failed", failed_sources=getattr(fetched, "failed_sources", []))
             with trace.stage("ingestion") as step:
                 unique = {}
                 for item in fetched:
@@ -252,14 +276,22 @@ def run_pipeline(config, *, storage=None, fetch_only=False, now=None, trace=None
                         step.update(status="partial", code="invalid_article")
                 step["inserted"] = result['inserted'] = storage.ingest_news(list(unique.values()),now=clock)
         except Exception:
+            collection_failed = True
             logger.error('Collection or transactional persistence failed')
             result['errors'] += 1
         if fetch_only:
-            return dict(result,status='partial' if result['errors'] else 'succeeded',
-                        message='采集已入库；待分析记录保留' if not result['errors'] else '采集或保存失败，未消费待处理记录')
+            if collection_failed:
+                return dict(result, status="failed", message="采集或入库失败，未消费待处理记录")
+            if result["errors"]:
+                return dict(result, status="partial", message="部分来源或稿件处理失败，其余采集结果已保存")
+            return dict(result, status="succeeded", message="采集已入库；待分析记录保留")
+
+        def window_open():
+            return in_push_window(config, clock if now is not None else utc())
+
         budget = getattr(analyzer,'model_budget',lambda _:nullcontext())
         with budget(config.ai):
-            if not in_push_window(config,clock):
+            if not window_open():
                 result.update(status='waiting',message='当前不在推送窗口，待处理记录已保留')
                 with trace.stage("delivery") as step:
                     step.update(status="waiting", code="outside_push_window")
@@ -310,23 +342,26 @@ def run_pipeline(config, *, storage=None, fetch_only=False, now=None, trace=None
                 except Exception:
                     logger.error('Analysis, delivery or outcome persistence failed')
                     result.update(status='failed',message='分析或状态保存失败；下一轮将按持久化状态恢复',errors=result['errors']+1)
-            try:
-                from .reports import run_reports
-                with trace.stage("reports") as step:
-                    reports = run_reports(config,storage,clock)
-                    step.update(generated=reports["generated"], insufficient=reports["insufficient"],
-                                periods=reports["periods"])
-                    result['report_count'] = reports['generated']
-                    result['errors'] += reports['errors']
-                    if reports["errors"]:
-                        step.update(status="partial" if reports["generated"] else "failed", code="report_period_failed")
-                    elif not reports["generated"]:
-                        step.update(status="skipped", code="report_claimed" if reports.get("busy") else "no_report_due")
-                    if reports['generated'] and result['status']=='skipped':
-                        result.update(status='succeeded',message='周期报告已补齐')
-            except Exception:
-                logger.error('Report eligibility check failed')
-                result['errors'] += 1
+            if result["status"] != "waiting" and window_open():
+                try:
+                    from .reports import run_reports
+                    with trace.stage("reports") as step:
+                        reports = run_reports(config,storage,clock)
+                        step.update(generated=reports["generated"], insufficient=reports["insufficient"],
+                                    periods=reports["periods"])
+                        result['report_count'] = reports['generated']
+                        result['errors'] += reports['errors']
+                        if reports["errors"]:
+                            step.update(status="partial" if reports["generated"] else "failed", code="report_period_failed")
+                        elif not reports["generated"]:
+                            step.update(status="skipped", code="report_claimed" if reports.get("busy") else "no_report_due")
+                        if reports['generated'] and result['status']=='skipped':
+                            result.update(status='succeeded',message='周期报告已补齐')
+                except Exception:
+                    logger.error('Report eligibility check failed')
+                    result['errors'] += 1
+            if enrich and config.auto_summarize and result["status"] != "waiting" and window_open():
+                _summarize_recent(config, storage, result, trace)
         try:
             storage.cleanup_old(days=getattr(config,'retention_days',400),now=clock)
         except Exception:
@@ -334,6 +369,6 @@ def run_pipeline(config, *, storage=None, fetch_only=False, now=None, trace=None
             result['errors'] += 1
         result['model_usage'] = list(analyzer.get_model_usage())
         if result['errors'] and result['status'] not in ('failed','partial'):
-            result.update(status='partial' if result['sent'] or result['report_count'] else 'failed',
+            result.update(status='partial' if result['sent'] or result['report_count'] or result.get('summaries') else 'failed',
                           message='本轮部分步骤失败；已保存实际结果并保留可重试任务')
         return result
