@@ -80,6 +80,23 @@ reports:
         stack.enter_context(patch.object(service, "runtime", directory / "workbench"))
         self.client = stack.enter_context(TestClient(service.app, headers={"X-Workbench-Key": "fixture-internal"}))
 
+    def test_topic_revision_and_evidence(self):
+        row = dict(id=12, title="厂区调整", summary="涉及 12 人", url="https://example.org/story",
+                   processing_state="pending", skip_reason="", published_at=None, source="A", created_at=datetime.now())
+        item = {"news_id": 12, "revision": service.article(row)["revision"], "claim":"人数", "quote":"10 人"}
+        body = {"title":"就业", "stage":"调查中", "items":[item]}
+        with patch.object(service, "selected_articles", return_value=[row]):
+            self.assertEqual(self.client.post("/research", json=body).status_code, 422)
+            item["quote"] = "12 人"
+            first = self.client.post("/research", json=body).json()
+            body.update(id=first["id"], revision=first["revision"])
+            row["summary"] = "new revision"
+            self.assertEqual(self.client.post("/research", json=body).status_code, 200)
+            self.assertEqual(self.client.get("/research").json()[0]["items"][0]["article"]["summary"], "涉及 12 人")
+            self.assertEqual(self.client.post("/research", json=body).status_code, 409)
+            self.assertEqual(self.client.get("/research").json()[0]["items"][0]["quote"], "12 人")
+        self.assertEqual(self.client.get("/research/usage").json()["rows"], [])
+
     def settings(self):
         response = self.client.get("/settings")
         self.assertEqual(200, response.status_code)

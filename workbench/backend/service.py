@@ -28,6 +28,8 @@ BOT = Path(os.environ.get("NEWS_BOT_HOME", ROOT.parent)).resolve()
 sys.path.insert(0, str(BOT))
 from .news_management import ARCHIVE_PATTERN, NewsConflict, change_news, edit_values, revision
 from .related import EVENT_WINDOW, MAX_CANDIDATES, article_time, related_stories
+from src import usage as model_usage
+from src.related import event_groups
 from src.config import load_config, resolve_config_path
 from src.diagnostics import failure_code
 from src.fetcher import get_source_health
@@ -415,6 +417,7 @@ async def batch_detail(batch_id: str):
         analysis = {}
     valid = analysis if isinstance(analysis, dict) else {}
     valid.pop("_destination", None)
+    valid.pop("_pending_selection", None)
     preview = delivery_payload(valid, row["news_count"]) if valid else None
     if preview:
         preview = {**preview, "recorded": isinstance(valid.get("_delivery"), dict)}
@@ -582,13 +585,18 @@ async def _prepare_preview(settings):
     try:
         async with news_db() as cursor:
             await cursor.execute(f"SELECT {COLUMNS} FROM news_items WHERE processing_state='pending' ORDER BY id LIMIT 1000")
-            rows = await cursor.fetchall()
-            titles = []
+            rows = list(await cursor.fetchall())
+            if len(rows) == 1000:
+                await cursor.execute(f"SELECT {COLUMNS} FROM news_items WHERE processing_state='pending' ORDER BY id DESC LIMIT 500")
+                rows = rows[:500] + list(reversed(await cursor.fetchall()))
+            titles, held = [], []
             if settings.incremental_mode:
+                await cursor.execute("SELECT title FROM news_items WHERE processing_state='batched'")
+                held = [row["title"] for row in await cursor.fetchall()]
                 await cursor.execute("SELECT title FROM news_items WHERE processing_state='sent' AND created_at>=%s",
                                      ((datetime.now(timezone.utc)-timedelta(days=7)).replace(tzinfo=None),))
                 titles = [row["title"] for row in await cursor.fetchall()]
-        app.state.preview = await asyncio.to_thread(preview_digest, settings, rows, titles, datetime.now(timezone.utc))
+        app.state.preview = await asyncio.to_thread(preview_digest, settings, rows, titles, datetime.now(timezone.utc), held)
     except Exception as error:
         logger.warning("Preview generation failed (%s)", type(error).__name__)
         app.state.preview = {"status": "failed", "message": "预览生成失败，请检查模型连接或后台日志。"}
@@ -676,6 +684,9 @@ def initialize_drafts():
     runtime.mkdir(parents=True, exist_ok=True)
     with draft_db() as connection:
         connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("""CREATE TABLE IF NOT EXISTS research (
+            id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, revision INTEGER NOT NULL,
+            updated TEXT NOT NULL, payload TEXT NOT NULL)""")
         connection.execute("""CREATE TABLE IF NOT EXISTS drafts (
             id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL,
             article_ids TEXT NOT NULL, updated_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, archived_at TEXT)""")
@@ -788,3 +799,110 @@ def archive_draft(draft_id: int, data: DraftVersion):
 @app.post("/drafts/{draft_id}/restore", status_code=204, dependencies=[Depends(authorize)])
 def restore_draft(draft_id: int, data: DraftVersion):
     return change_draft_archive(draft_id, data.revision, False)
+
+
+
+
+class ResearchItem(BaseModel):
+    news_id: int = Field(gt=0)
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    quote: str = Field(default="", max_length=500)
+    claim: str = Field(default="", max_length=500)
+    origin: str = Field(default="", max_length=240)
+    source_type: Literal["未知", "原始文件", "原创报道", "转载", "评论"] = "未知"
+    verdict: Literal["待核实", "原文支持", "存在争议", "已更正"] = "待核实"
+
+
+class ResearchTopic(BaseModel):
+    id: int | None = Field(default=None, gt=0)
+    revision: int = Field(default=0, ge=0)
+    title: str = Field(min_length=1, max_length=160)
+    keyword: str = Field(default="", max_length=80)
+    stage: Literal["待观察", "候选选题", "调查中", "资料齐备", "创作中", "已完成", "已归档"]
+    notes: str = Field(default="", max_length=8000)
+    items: list[ResearchItem] = Field(max_length=30)
+
+
+def research_workspace():
+    import hashlib
+    db = app.state.database.settings
+    return hashlib.sha256(json.dumps([db.host, db.port, db.database]).encode()).hexdigest()
+
+
+@app.get("/research/usage", dependencies=[Depends(authorize)])
+async def usage_totals():
+    return await asyncio.to_thread(model_usage.totals, (await editorial_config()).ai)
+
+
+@app.get("/research/events", dependencies=[Depends(authorize)])
+async def research_events(q: str = Query("", max_length=80)):
+    async with news_db() as cursor:
+        await cursor.execute(f"""SELECT {COLUMNS} FROM news_items
+            WHERE COALESCE(skip_reason,'') NOT LIKE %s
+              AND (%s='' OR LOCATE(%s,title)>0 OR LOCATE(%s,summary)>0)
+            ORDER BY id DESC LIMIT 100""", (ARCHIVE_PATTERN, q, q, q))
+        rows = await cursor.fetchall()
+    groups = await asyncio.to_thread(event_groups, rows)
+    return [[article(row) for row in group] for group in groups]
+
+
+@app.get("/research", dependencies=[Depends(authorize)])
+def research_list():
+    with draft_db() as db:
+        rows = db.execute("SELECT * FROM research WHERE workspace=? ORDER BY updated DESC,id DESC",
+                          (research_workspace(),))
+        return [dict(json.loads(row["payload"]), id=row["id"], revision=row["revision"],
+                     updated=row["updated"]) for row in rows]
+
+
+def persist_topic(topic, payload):
+    stamp = datetime.now(timezone.utc).isoformat()
+    with draft_db() as db:
+        if topic.id is None:
+            identifier = db.execute("INSERT INTO research(workspace,revision,updated,payload) VALUES(?,1,?,?)",
+                                    (research_workspace(), stamp, payload)).lastrowid
+            version = 1
+        else:
+            identifier = topic.id
+            changed = db.execute("""UPDATE research SET revision=revision+1,updated=?,payload=?
+                WHERE workspace=? AND id=? AND revision=?""",
+                (stamp, payload, research_workspace(), identifier, topic.revision))
+            if not changed.rowcount:
+                raise HTTPException(409, "选题已被其他页面修改，请先导出当前笔记，再刷新。")
+            version = topic.revision + 1
+    return dict(json.loads(payload), id=identifier, revision=version, updated=stamp)
+
+
+def previous_evidence(identifier, version):
+    # Never trust a snapshot supplied by the browser. Keep original editorial evidence stable.
+    with draft_db() as db:
+        row = db.execute("SELECT payload FROM research WHERE id=? AND workspace=? AND revision=?",
+                         (identifier, research_workspace(), version)).fetchone()
+    if not row:
+        raise HTTPException(409, "选题已被其他页面修改，请先导出当前笔记，再刷新。")
+    return {(entry["news_id"], entry["revision"]): entry["article"]
+            for entry in json.loads(row["payload"])["items"]}
+
+
+@app.post("/research", dependencies=[Depends(authorize)])
+async def save_research(topic: ResearchTopic):
+    ids = [item.news_id for item in topic.items]
+    if not topic.title.strip() or len(set(ids)) != len(ids):
+        raise HTTPException(422, "请填写标题并移除重复新闻。")
+    retained = {}
+    if topic.id:
+        retained = await asyncio.to_thread(previous_evidence, topic.id, topic.revision)
+    fresh = [i.news_id for i in topic.items if (i.news_id, i.revision) not in retained]
+    current = {r["id"]: article(r) for r in await selected_articles(fresh)} if fresh else {}
+    payload = topic.model_dump(exclude={"id", "revision", "items"})
+    payload["items"] = []
+    for item in topic.items:
+        record = retained.get((item.news_id, item.revision)) or current[item.news_id]
+        if record["revision"] != item.revision:
+            raise HTTPException(409, "新闻已更新，请重新选择，核对摘录。")
+        if item.quote and not any(item.quote in (record[key] or "") for key in ("summary", "title")):
+            raise HTTPException(422, "证据须逐字摘自该条新闻的标题或 RSS 摘录。")
+        if item.verdict == "原文支持" and not (item.quote.strip() and item.claim.strip()):
+            raise HTTPException(422, "标记原文支持时请填写事实和证据。")
+        payload["items"].append(dict(item.model_dump(), article=record))
+    return await asyncio.to_thread(persist_topic, topic, json.dumps(payload, ensure_ascii=False))

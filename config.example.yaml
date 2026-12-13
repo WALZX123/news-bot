@@ -20,6 +20,9 @@ ai:
   timeout_seconds: 60
   input_max_chars: 80000
   max_calls: 12
+  # 北京时间，0 表示不限。所有共用同一运行目录的模型请求累计。
+  daily_token_budget: 0
+  monthly_token_budget: 0
   total_timeout_seconds: 180
   # Conservative UTF-8 byte-based reservations, not billed token measurements.
   total_token_budget: 262144

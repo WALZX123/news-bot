@@ -287,7 +287,11 @@ class Storage:
         with self.cursor(dictionary=True) as cur:
             cur.execute("SELECT * FROM news_items WHERE processing_state='pending' ORDER BY id LIMIT %s",
                         (min(max(int(limit), 1), 1000),))
-            return cur.fetchall()
+            rows = cur.fetchall()
+            if limit != 1000 or len(rows) < 1000:
+                return rows
+            cur.execute("SELECT * FROM news_items WHERE processing_state='pending' ORDER BY id DESC LIMIT 500")
+            return rows[:500] + list(reversed(cur.fetchall()))
 
     def skip_news(self, ids, reason):
         if ids:
@@ -296,16 +300,23 @@ class Storage:
                             "WHERE processing_state='pending' AND id IN (" + ','.join(['%s'] * len(ids)) + ')',
                             [reason[:64]] + list(ids))
 
+    def get_batched_titles(self):
+        with self.cursor(dictionary=True) as cur:
+            cur.execute("SELECT title FROM news_items WHERE processing_state='batched'")
+            return [row["title"] for row in cur.fetchall()]
+
     def get_recent_sent_titles(self, now=None):
         with self.cursor(dictionary=True) as cur:
             cur.execute("SELECT title FROM news_items WHERE processing_state='sent' AND created_at >= %s",
                         (db_time(utc(now)-timedelta(days=7)),))
             return [row['title'] for row in cur.fetchall()]
 
-    def create_batch(self, ids, now=None, *, manual_id=None, analysis=None):
+    def create_batch(self, ids, now=None, *, manual_id=None, analysis=None, selection=None):
         batch = manual_id or str(uuid.uuid4())
         status = 'manual_ready' if manual_id else 'analyzing'
         serialized = json.dumps(json_ready(analysis), ensure_ascii=False) if analysis else None
+        if selection is not None and not manual_id and analysis is None:
+            serialized = json.dumps({"_pending_selection": selection})
         with self.cursor(write=True) as cur:
             cur.execute('INSERT INTO delivery_batches '
                         '(id,status,news_count,created_at,updated_at,analysis_text) VALUES (%s,%s,%s,%s,%s,%s)',
@@ -329,6 +340,10 @@ class Storage:
                             'WHERE b.batch_id=%s ORDER BY n.id', (batch_id,))
                 batch['items'] = cur.fetchall()
                 batch['analysis'] = json.loads(batch['analysis_text']) if batch['analysis_text'] else None
+                if batch['status'] in ('analyzing','analysis_failed') and batch['analysis']:
+                    if '_pending_selection' in batch['analysis']:
+                        batch['selection'] = batch['analysis']['_pending_selection']
+                        batch['analysis'] = None
             return batch
 
     def get_retry_batch(self, *, now=None, lease_seconds=300):
@@ -363,7 +378,7 @@ class Storage:
         with self.cursor(write=True) as cur:
             cur.execute('SELECT status,analysis_text,error_code FROM delivery_batches WHERE id=%s', (batch_id,))
             row=cur.fetchone()
-            if not row or row[0] not in ('analyzing','analysis_failed') or row[1] is not None:
+            if not row or row[0] not in ('analyzing','analysis_failed') or (row[1] and '_pending_selection' not in json.loads(row[1])):
                 raise RuntimeError('Only unanalyzed batches may be resized')
             cur.execute('SELECT news_id FROM batch_items WHERE batch_id=%s', (batch_id,))
             original={r[0] for r in cur.fetchall()}

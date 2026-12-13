@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import analyzer, fetcher, sender
 from .diagnostics import RunTrace
+from .related import coverage, duplicate_key, title_key
 from .storage import Storage, json_ready, utc
 from .news_records import validate_records as _valid_rows
 
@@ -63,52 +64,80 @@ def _fit(config, items, operation):
     return []
 
 
+def _weight(item, config):
+    return next((weight for key, weight in (("tier1", 3), ("tier2", 2))
+                 if item["source"] in config.source_weights.get(key, [])), 1)
+
+
 def _rank(items, config):
-    for item in items:
-        item['source_count']=len({other['source'] for other in items if
-            difflib.SequenceMatcher(None,item['title'].casefold(),other['title'].casefold()).ratio()>.7})
-        item['source_weight']=next((weight for key,weight in (('tier1',3),('tier2',2))
-            if item['source'] in config.source_weights.get(key,[])),1)
-    items.sort(key=lambda row:(row.get('interest_score',0),row['source_weight']*row['source_count'],
-                              utc(row['published_at'] or row['created_at'])),reverse=True)
+    if any("source_count" not in row or "source_weight" not in row for row in items):
+        counts = coverage(items)
+        for row in items:
+            row["source_count"] = counts[title_key(row["title"])]
+            row["source_weight"] = _weight(row, config)
+    items.sort(key=lambda row: (row.get("interest_score", 0), row["source_weight"] * row["source_count"],
+                                utc(row["published_at"] or row["created_at"])), reverse=True)
     return items
+
+
+def _selection(rows):
+    return [{"news_id": row["id"], "independent_source_count": row["source_count"],
+             "publisher_count": row["source_count"], "source_weight": row["source_weight"],
+             "interest_score": row.get("interest_score")} for row in rows]
+
+
+def _claim(storage, rows, clock):
+    return storage.create_batch([r["id"] for r in rows], clock, selection=_selection(rows))
 
 
 def _select(config, storage, clock):
     items, invalid = _valid_rows(storage.get_pending_news(limit=1000))
     storage.skip_news(invalid,'invalid_legacy_record')
+    skipped = {"outside_news_age": [], "keywords": [], "similar_sent_or_batch": []}
     eligible = []
     for item in items:
         published = utc(item['published_at'] or item['created_at'])
         if not clock-timedelta(hours=getattr(config,'max_news_age_hours',72))<=published<=clock+timedelta(minutes=5):
-            storage.skip_news([item['id']], 'outside_news_age')
+            skipped['outside_news_age'].append(item['id'])
             continue
         text = item['title']+' '+(item['summary'] or '')
         kw = config.keywords
         match = lambda word: keyword_match(word, text, kw.fuzzy_threshold/100)
         if ((kw.include and not any(map(match,kw.include))) or
             (kw.require and not all(map(match,kw.require))) or any(map(match,kw.exclude))):
-            storage.skip_news([item['id']], 'keywords')
+            skipped['keywords'].append(item['id'])
             continue
         eligible.append(item)
-    if config.incremental_mode:
-        history = storage.get_recent_sent_titles(clock)
-        distinct = []
-        for item in eligible:
-            if any(difflib.SequenceMatcher(None,item['title'],title).ratio()>.7 for title in history):
-                storage.skip_news([item['id']], 'similar_sent_or_batch')
-            else:
-                distinct.append(item)
-                history.append(item['title'])
-        eligible = distinct
-    def source_weight(item):
-        return next((weight for key,weight in (('tier1',3),('tier2',2))
-                     if item['source'] in config.source_weights.get(key,[])),1)
-    eligible.sort(key=lambda i:(source_weight(i),utc(i['published_at'] or i['created_at'])),reverse=True)
-    # Leave unprocessed rows pending; an explicit resource bound also keeps
-    # quadratic title comparisons and scoring input within a finite workload.
-    eligible = eligible[:getattr(config,'max_candidates_per_run',100)]
-    _rank(eligible,config)
+    # Reserve one in five candidate slots for the oldest backlog at saturation.
+    cap = getattr(config, "max_candidates_per_run", 100)
+    oldest = eligible[:cap // 5] if len(items) == 1000 else []
+    reserved_ids = {row["id"] for row in oldest}
+    eligible.sort(key=lambda row: (row["id"] in reserved_ids, _weight(row, config),
+                                   utc(row["published_at"] or row["created_at"]), row["id"]), reverse=True)
+    history = {title_key(t) for t in storage.get_recent_sent_titles(clock)} if config.incremental_mode else set()
+    held = {title_key(t) for t in storage.get_batched_titles()} if config.incremental_mode else set()
+    groups = {}
+    candidates = []
+    for row in eligible:
+        key = duplicate_key(row["title"]) if config.incremental_mode else None
+        if key in held:
+            continue
+        if key in history:
+            skipped["similar_sent_or_batch"].append(row["id"])
+        elif config.incremental_mode and key in groups:
+            groups[key].append(row)
+        elif len(groups) < cap:
+            groups[key if key is not None else row["id"]] = [row]
+            candidates.append(row)
+    for reason, ids in skipped.items():
+        if ids:
+            storage.skip_news(ids, reason)
+    # Keep alternate reports pending until a representative is actually delivered.
+    counts = coverage([row for group in groups.values() for row in group])
+    for row in candidates:
+        row["source_count"] = counts[title_key(row["title"])]
+        row["source_weight"] = _weight(row, config)
+    eligible = _rank(candidates, config)
     if config.max_news_per_run and not config.ai_interests:
         eligible = eligible[:config.max_news_per_run]
     if eligible:
@@ -120,13 +149,15 @@ def _select(config, storage, clock):
         scores = analyzer.score_news_items(json_ready(eligible), config.ai_interests, config.ai)
         if len(scores)!=len(eligible) or any(isinstance(n,bool) or not isinstance(n,(int,float)) or not 0<=n<=10 for n in scores):
             raise ValueError('Invalid interest scores')
-        selected = []
+        selected, rejected = [], []
         for item, score in zip(eligible,scores):
             if score>=6:
                 item['interest_score'] = score
                 selected.append(item)
             else:
-                storage.skip_news([item['id']], 'low_interest')
+                rejected.append(item['id'])
+        if rejected:
+            storage.skip_news(rejected, 'low_interest')
         eligible = selected
     _rank(eligible,config)
     limit = config.max_news_per_run
@@ -134,11 +165,14 @@ def _select(config, storage, clock):
     return _fit(config, eligible, 'analysis') if eligible else []
 
 
-def preview_digest(config, items, recent_titles, now):
+def preview_digest(config, items, recent_titles, now, batched_titles=()):
     """Select and render exactly as a new batch would, leaving delivery state untouched."""
     class Snapshot:
         def get_pending_news(self, limit):
             return items[:limit]
+
+        def get_batched_titles(self):
+            return batched_titles
 
         def get_recent_sent_titles(self, _clock):
             return list(recent_titles)
@@ -306,7 +340,7 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
                             fresh = []
                             logger.warning('Fresh selection could not run before an eligible retry')
                         if fresh:
-                            batch = storage.create_batch([item['id'] for item in fresh], clock)
+                            batch = _claim(storage, fresh, clock)
                     if batch is not None and batch['analysis'] is None:
                         valid,invalid=_valid_rows(batch['items'])
                         fitted=_fit(config,valid,'analysis')
@@ -315,7 +349,7 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
                             storage.skip_news(invalid,'invalid_legacy_record')
                     if batch is None:
                         chosen = _timed_selection(config, storage, clock, trace)
-                        batch = storage.create_batch([i['id'] for i in chosen],clock) if chosen else None
+                        batch = _claim(storage, chosen, clock) if chosen else None
                     if batch:
                         result.update(selected=len(batch['items']),batch_id=batch['id'],news_ids=[i['id'] for i in batch['items']])
                         included_ids = result['news_ids']
@@ -325,8 +359,8 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
                                 try:
                                     storage.assert_pipeline_lock()
                                     analysis = analyzer.analyze_news(json_ready(batch['items']),config.ai)
-                                    analysis['_selection']=[{'news_id':row['id'],'independent_source_count':row['source_count'],
-                                        'source_weight':row['source_weight']} for row in _rank(batch['items'],config)]
+                                    saved = batch.get("selection") or _selection(_rank(batch["items"], config))
+                                    analysis["_selection"] = [r for r in saved if r["news_id"] in included_ids]
                                     analysis['_delivery'], included_ids = _prepare_digest_delivery(analysis, batch['items'])
                                     storage.set_batch_analysis(batch['id'], analysis, clock, included_ids=included_ids)
                                     result['news_ids'] = included_ids

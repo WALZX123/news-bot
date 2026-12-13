@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXCLUDED = {".git", ".venv", ".idea", "__pycache__", "backups", ".backups", "runtime",
             "private-backup", "node_modules", "dist", "local-tools", ".cache", ".npm-cache", ".pytest_cache"}
 TEXT_TYPES = {".py", ".yaml", ".yml", ".json", ".md", ".txt", ".toml", ".html",
-              ".js", ".ts", ".tsx", ".css", ".ps1", ".cmd", ".lock"}
+              ".js", ".mjs", ".ts", ".tsx", ".css", ".ps1", ".cmd", ".lock"}
 SECRET_PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_-]{24,}"),
     re.compile(r"access_token=[A-Za-z0-9_-]{24,}"),

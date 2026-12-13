@@ -211,6 +211,29 @@ class DurablePipelineTests(unittest.TestCase):
         self.assertEqual(len(self.store.get_pending_news()),1)
         self.assertEqual(self.post.call_count,1)
 
+    def test_incremental_keeps_publisher_count_across_retry_and_distinguishes_updates(self):
+        self.config.incremental_mode = True
+        for number, (source, title) in enumerate([("A", "厂区调整涉及 10 人"), ("B", "厂区调整涉及 10 人"),
+                                                   ("C", "厂区调整涉及 12 人")]):
+            self.store.save_news(f"https://example.org/report/{number}", title, "text", source, self.now, now=self.now)
+        self.sdk.return_value.create.side_effect = OSError("unavailable")
+        failed = self.run_once()
+        self.assertEqual(failed["status"], "failed")
+        self.sdk.return_value.create.side_effect = self.model_response
+        result = self.run_once(now=self.now + timedelta(minutes=5))
+        self.assertEqual(result["sent"], 2)
+        batch = self.store.get_batch(result["batch_id"])
+        self.assertEqual(sorted(r["publisher_count"] for r in batch["analysis"]["_selection"]), [1, 2])
+        self.assertEqual(self.run_once(now=self.now + timedelta(minutes=6))["sent"], 0)
+
+    def test_pending_backlog_includes_both_ends(self):
+        with self.store.cursor(write=True) as cur:
+            for i in range(1100):
+                cur.execute("INSERT INTO news_items(title,url) VALUES(%s,%s)", (str(i), str(i)))
+        rows = self.store.get_pending_news()
+        self.assertEqual(len({r["id"] for r in rows}), 1000)
+        self.assertEqual((rows[0]["title"], rows[-1]["title"]), ("0", "1099"))
+
     def test_incremental_mode_does_not_match_just_ingested_self(self):
         self.seed('Football tournament winner','old',notified=True)
         self.seed()

@@ -66,6 +66,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\automation.ps1 -Mode C
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\automation.ps1 -Action Status
 ```
 
+## 事件与选题
+
+工作台的「事件与选题」支持按关键词查看相关报道、保存研究笔记和逐字引文、追踪选题进度、导出 Markdown 和 JSON。展开顶部用量可查看按北京时间统计的日、月 Token 使用情况。详见[操作、额度与备份](docs/RESEARCH.md)及[选稿排序边界](docs/RANKING_CASES.md)。
+
 ## 日常操作
 
 在本目录打开 PowerShell。下面的命令行入口会加载项目本地运行环境。

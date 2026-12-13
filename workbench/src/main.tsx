@@ -12,8 +12,9 @@ import { CollectControl, PublishingDesk, ReadingSummary, RelatedStories } from '
 import { ReportRetries } from './run-diagnostics';
 import { NewsEditor, SourceEditor } from './management';
 import './styles.css';
+import { Research } from './research';
 
-type Page = 'home' | 'news' | 'publish' | 'sources' | 'batches' | 'reports' | 'drafts' | 'automation' | 'settings';
+type Page = 'research' | 'home' | 'news' | 'publish' | 'sources' | 'batches' | 'reports' | 'drafts' | 'automation' | 'settings';
 type Article = { id: number; title: string; summary: string; source: string; url: string | null; processing_state: string; skip_reason: string; published_at: string | null; created_at: string; revision: string };
 type NewsPage = { items: Article[]; total: number; page: number; size: number };
 type Segment = { day: string; count: number };
@@ -27,7 +28,7 @@ type Source = { name: string; url: string | null; count: number; latest: string 
 type Batch = { id: string; status: string; news_count: number; error_code: string; created_at: string; updated_at: string; attempts: number; failures: number };
 type Preview = { status?: string; markdown?: string; visible_links?: number; analyzed?: number; truncated?: boolean; recorded?: boolean; message?: string };
 type BatchDetail = Omit<Batch, 'attempts'> & {
-  analysis: { headline?: string; _publication_mode?: string; _omitted_observations?: number;
+  analysis: { _selection?: { news_id:number; publisher_count?:number; independent_source_count:number; source_weight:number; interest_score?:number|null }[]; headline?: string; _publication_mode?: string; _omitted_observations?: number;
     top8?: { title: string; summary: string; url?: string }[] };
   attempts: { status: string; error_code: string; started_at: string; finished_at: string | null }[];
   preview: Preview | null;
@@ -43,6 +44,7 @@ type Draft = { id: number; title: string; body: string; article_ids: number[]; u
 const navigation: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: 'home', label: '工作台', icon: House },
   { id: 'news', label: '新闻库', icon: Newspaper },
+  { id: 'research', label: '事件与选题', icon: FileChartColumn },
   { id: 'publish', label: '发布台', icon: Send },
   { id: 'sources', label: '来源管理', icon: Rss },
   { id: 'drafts', label: '简报草稿', icon: FilePenLine },
@@ -313,7 +315,7 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
 }
 
 function DataPage({ page, version, draftState, retry, inspect, go, create, browseSource }: {
-  page: Exclude<Page,'home'|'news'|'publish'|'automation'|'settings'>; version: number; draftState: ReturnType<typeof useData<Draft[]>>;
+  page: Exclude<Page,'research'|'home'|'news'|'publish'|'automation'|'settings'>; version: number; draftState: ReturnType<typeof useData<Draft[]>>;
   retry: () => void; inspect: (key: string | number) => void; go: (page: Page) => void; create: () => void;
   browseSource: (source: string) => void;
 }) {
@@ -466,6 +468,8 @@ function App() {
   const [page, setPage] = useState(readPage);
   const [query, setQuery] = useState('');
   const [newsSource, setNewsSource] = useState('');
+  const [researchOpened,setResearchOpened] = useState(false);
+  useEffect(()=>{ if(page==='research') setResearchOpened(true); },[page]);
   const [topSearch, setTopSearch] = useState('');
   const [version, setVersion] = useState(0);
   const [selected, setSelected] = useState(() => {
@@ -610,7 +614,8 @@ function App() {
         <div className="content">
           <div className="breadcrumb"><span>工作区</span><ChevronRight size={13} /><span>{current.label}</span></div>
           {(page === 'home' || page === 'automation') && <CollectControl request={api} completed={refresh} />}
-          {page==='home' ? <>{summary.problem && <Failure message={summary.problem} retry={refresh} />}<Overview summary={summary.value} busy={summary.busy} open={openArticle} go={go} create={create} /></>
+          {(researchOpened || page==='research') && <div hidden={page!=='research'}><Research request={api} selected={[...selected.values()]} version={version}/></div>}
+          {page==='research' ? null : page==='home' ? <>{summary.problem && <Failure message={summary.problem} retry={refresh} />}<Overview summary={summary.value} busy={summary.busy} open={openArticle} go={go} create={create} /></>
             : page==='news' ? <NewsLibrary query={query} setQuery={setQuery} source={newsSource} setSource={setNewsSource} selected={selected} toggle={toggle} open={openArticle} create={create} addNews={() => setPanel({type:'news-edit'})} publish={() => go('publish')} version={version} retry={refresh} />
               : page==='publish' ? <PublishingDesk request={api} items={[...selected.values()]}
                   setItems={items => setSelected(new Map(items.flatMap(item => {
@@ -657,6 +662,10 @@ function App() {
         {panel.value.error_code && <p className="result-note">状态说明　{issueNames[panel.value.error_code] || panel.value.error_code}</p>}
         {!!panel.value.analysis._omitted_observations && <p className="result-note">
           因缺少有效来源，省略了 {panel.value.analysis._omitted_observations} 条附加观察。</p>}
+        {!!panel.value.analysis._selection?.length && <details><summary>选稿依据 · {panel.value.analysis._selection.length} 篇</summary>
+          <p>覆盖按候选稿的发布媒体计，无法证明来源彼此独立。</p>
+          {panel.value.analysis._selection.map(s=><p key={s.news_id}>新闻 #{s.news_id} · 来源权重 {s.source_weight} · {s.publisher_count ?? s.independent_source_count} 家媒体{s.interest_score != null ? ' · 兴趣分 '+s.interest_score : ''}</p>)}
+        </details>}
         {panel.value.preview && <><h4>钉钉消息内容</h4><PreviewContent preview={panel.value.preview} /></>}
         {panel.value.analysis._publication_mode === 'manual' && ['manual_ready','manual_send_failed'].includes(panel.value.status) &&
           <button className="button secondary" disabled={working} onClick={() => retryManual(panel.value)}>核对后发送此批次</button>}

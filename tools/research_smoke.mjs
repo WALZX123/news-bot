@@ -1,0 +1,47 @@
+import {once} from 'node:events';
+import {setTimeout as sleep} from 'node:timers/promises';
+const [, , port, base] = process.argv;
+let page;
+for (let i=0; i<80 && !page; i++) {
+  const pages = await fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json());
+  page = pages.find(p=>p.url.startsWith(base+'/'));
+  if (!page) await sleep(100);
+}
+const socket = new WebSocket(page.webSocketDebuggerUrl);
+await once(socket,'open');
+let seq=0;
+async function send(method,params={}) {
+  socket.send(JSON.stringify({id:++seq,method,params}));
+  while(true){
+    const [message]=await once(socket,'message');
+    const value=JSON.parse(message.data);
+    if(value.id===seq) { if(value.error) console.warn(value.error.message); return value.result; }
+  }
+}
+async function until(expression) {
+  for(let i=0;i<60;i++){
+    const response=await send('Runtime.evaluate',{expression,returnByValue:true});
+    if(response?.result?.value) return;
+    await sleep(100);
+  }
+  const state=await send('Runtime.evaluate',{expression:'document.body.innerText.slice(-650)'});
+  throw Error(expression+' '+state.result.value);
+}
+try {
+  await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:process.argv[4]});
+  await until("document.querySelector('.research aside details summary') && (document.querySelector('.research aside details summary').click(),true)");
+  await until("document.querySelector('.research aside details button') && (document.querySelector('.research aside details button').click(),true)");
+  await until("document.querySelector('.research article') && (document.querySelector('.research-bar button').click(),true)");
+  await until("document.body.innerText.includes('已保存到本机')");
+  await until("document.querySelector('.research-bar button:nth-child(3)') && (document.querySelector('.research-bar button:nth-child(3)').click(),true)");
+  await until("document.querySelector('.research-bar button:nth-child(2)') && (document.querySelector('.research-bar button:nth-child(2)').click(),true)");
+  await sleep(800);
+  await send('Page.reload');
+  await sleep(600);
+  await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
+  console.log('Chrome: event selection, topic save and reload OK');
+} finally {
+  socket.send(JSON.stringify({id:++seq,method:'Browser.close'}));
+  await sleep(400);
+  socket.close();
+}

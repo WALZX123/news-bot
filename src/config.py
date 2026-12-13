@@ -54,6 +54,9 @@ class AIConfig:
     max_calls: int = 12
     total_timeout_seconds: int = 180
     total_token_budget: int = 262144
+    daily_token_budget: int = 0
+    monthly_token_budget: int = 0
+    _usage_path: str = field(default="", repr=False, compare=False)
 
 
 @dataclass
@@ -126,7 +129,7 @@ def _mapping(value, name):
 
 def _construct(cls, value, name):
     value = _mapping(value, name)
-    if set(value) - {f.name for f in fields(cls)}:
+    if set(value) - {f.name for f in fields(cls) if not f.name.startswith("_")}:
         raise ValueError(f"{name} contains unknown fields")
     return cls(**value)
 
@@ -173,6 +176,8 @@ def validate_config(cfg: AppConfig) -> AppConfig:
                             ("input_max_chars", 2000, 500000), ("max_calls", 1, 50),
                             ("total_timeout_seconds", 1, 900), ("total_token_budget", 1024, 1000000)):
         _number(getattr(cfg.ai, name), f"ai.{name}", low, high)
+    for name in ("daily_token_budget", "monthly_token_budget"):
+        _number(getattr(cfg.ai, name), f"ai.{name}", 0, 10**12)
     for url in (cfg.dingtalk.webhook_url, cfg.ai.base_url):
         if url:
             normalize_http_url(url)
@@ -237,6 +242,7 @@ def _parse(text, path, *, environment=True):
         values["rss_sources"] = [_construct(RSSSource, entry, "rss_sources") for entry in values["rss_sources"]]
     cfg = _construct(AppConfig, values, "configuration")
     cfg.config_path = path
+    cfg.ai._usage_path = str(Path(path).resolve().parent / "runtime" / "model-usage.sqlite3")
     # Historical files contain [""] for disabled keywords. Normalize these
     # sentinels while still rejecting non-string entries during validation.
     for name in ("include", "require", "exclude"):

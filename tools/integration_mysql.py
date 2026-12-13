@@ -1,0 +1,95 @@
+"""Exercise production SQL and snapshot restore in a disposable loopback MySQL 8 instance."""
+import argparse
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.config import MySQLConfig
+from src.storage import Storage
+from tools.database_snapshot import connect, snapshot_database, restore_to_new_database
+
+
+def verify(cfg, root):
+    store = Storage.initialize(cfg)
+    now = datetime.now(timezone.utc)
+    for i in range(2):
+        store.save_news("https://example.org/fixture", "Fixture", "body", "wire", now, now=now)
+    rows = store.get_pending_news()
+    assert len(rows) == 1
+    try:
+        with store.cursor(write=True) as cur:
+            cur.execute("UPDATE news_items SET title='rollback'")
+            raise RuntimeError("rollback fixture")
+    except RuntimeError as exc:
+        assert str(exc) == "rollback fixture"
+    assert store.get_pending_news()[0]["title"] == "Fixture"
+    with store.pipeline_lock() as owned, Storage(cfg).pipeline_lock() as second:
+        assert owned and not second
+    batch = store.create_batch([rows[0]["id"]], now, selection=[{"news_id": rows[0]["id"]}])
+    store.fail_analysis(batch["id"], now)
+    backup = root / "fixture.json"
+    result = snapshot_database(cfg, backup)
+    restore_to_new_database(cfg, backup, "restored_fixture")
+    restored = Storage(replace(cfg, database="restored_fixture")).get_batch(batch["id"])
+    assert restored["status"] == "analysis_failed" and restored["items"][0]["title"] == "Fixture"
+    assert restored["selection"] == batch["selection"]
+    print("MySQL isolated restore OK", result)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mysqld", type=Path)
+    parser.add_argument("--chrome", type=Path)
+    args = parser.parse_args()
+    exe = args.mysqld.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="news-mysql-") as tmp:
+        root = Path(tmp)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        cfg = MySQLConfig(host="127.0.0.1", port=port, user="root",
+                          password=secrets.token_hex(24), database="fixture")
+        init = root / "init.sql"
+        init.write_text(f"ALTER USER 'root'@'localhost' IDENTIFIED BY '{cfg.password}';", encoding="ascii")
+        cmd = [str(exe), "--no-defaults", f"--datadir={root / 'data'}", "--mysqlx=0", "--skip-log-bin"]
+        subprocess.run(cmd + ["--initialize-insecure"], check=True, timeout=90)
+        process = subprocess.Popen(cmd + ["--bind-address=127.0.0.1", f"--port={port}", f"--init-file={init}"])
+        try:
+            for _ in range(80):
+                if process.poll() is not None:
+                    raise RuntimeError("Temporary server stopped")
+                try:
+                    connection = connect(cfg)
+                except Exception:
+                    time.sleep(.25)
+                    continue
+                with connection.cursor() as cur:
+                    cur.execute("SELECT @@datadir")
+                    assert Path(cur.fetchone()[0]).resolve() == (root / "data").resolve()
+                break
+            else:
+                raise TimeoutError("Temporary server unavailable")
+            try:
+                verify(cfg, root)
+                if args.chrome:
+                    from browser_smoke import check
+                    check(cfg, root, args.chrome.resolve(strict=True))
+            finally:
+                connection.cursor().execute("SHUTDOWN")
+                connection.close()
+                process.wait(timeout=25)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
+if __name__ == "__main__":
+    main()

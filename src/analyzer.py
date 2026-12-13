@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 import httpx
 from .config import AIConfig
+from . import usage as ledger
+import sqlite3
 from .model_api import ModelClient
 from .url_safety import normalize_http_url
 
@@ -214,6 +216,13 @@ def summarize_articles(items, config):
     return result
 
 
+def _settle(config, ticket, record):
+    try:
+        ledger.finish(config, ticket, record)
+    except (sqlite3.Error, OSError):
+        logger.warning("Usage write unavailable, preserving original reservation")
+
+
 def _request_json(payload, config, operation, *, max_tokens=None):
     state = _budget.get()
     if state is None:
@@ -233,6 +242,10 @@ def _request_json(payload, config, operation, *, max_tokens=None):
     state["reserved_tokens"] += reserve
     base_url, model, request_options = model_target(config)
     kwargs = {"api_key": config.api_key, "timeout": min(config.timeout_seconds, remaining), "base_url": base_url}
+    try:
+        ticket = ledger.reserve(config, operation, reserve)
+    except (ValueError, OSError, sqlite3.Error) as error:
+        raise ModelBudgetError("Calendar budget exhausted or ledger unavailable") from error
     client = None
     started = time.perf_counter()
     try:
@@ -244,6 +257,7 @@ def _request_json(payload, config, operation, *, max_tokens=None):
         code = _request_code(error)
         state["usage"].append({"operation": operation, "model": model, "prompt_version": PROMPT_VERSION,
                                "error_code": code, "latency_ms": round((time.perf_counter() - started) * 1000)})
+        _settle(config, ticket, state["usage"][-1])
         logger.warning("Model request failed (%s, %s)", operation, code)
         raise ModelRequestError(code) from None
     finally:
@@ -261,6 +275,7 @@ def _request_json(payload, config, operation, *, max_tokens=None):
         if type(value) is int and value >= 0:
             record[field] = value
     state["usage"].append(record)
+    _settle(config, ticket, record)
     if time.monotonic() > state["deadline"]:
         raise ModelBudgetError("Model task time budget exceeded")
     if record["stop_reason"] != "end_turn":
