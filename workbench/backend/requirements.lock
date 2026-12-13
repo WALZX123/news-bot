@@ -1,6 +1,9 @@
 -r ../../requirements.lock
 aiomysql==0.3.2
-PyMySQL==1.2.4
+PyMySQL[rsa]==1.2.4
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12
 fastapi==0.163.2
 starlette==1.10.0
 uvicorn==0.54.0

@@ -1,10 +1,16 @@
-﻿param([ValidateSet('Start', 'Status', 'Stop', 'Open')][string]$Action = 'Start')
+﻿param([ValidateSet('Start', 'Status', 'Stop', 'Open')][string]$Action = 'Start',
+      [ValidateSet('home','news','research','sources')][string]$Page = 'home')
 $ErrorActionPreference = 'Stop'
 $workbenchRoot = (Get-Item -LiteralPath $PSScriptRoot).FullName
 $newsRoot = Split-Path -Parent $workbenchRoot
 . (Join-Path $newsRoot 'runtime-env.ps1')
 $workbenchPython = Join-Path $newsRoot '.venv\Scripts\python.exe'
 $workbenchScript = Join-Path $workbenchRoot 'start.py'
+
+if ($Action -in 'Open', 'Start') {
+    & $workbenchPython -B $workbenchScript --prepare
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
 
 if ($Action -ne 'Open') {
     $startArguments = @('-B', $workbenchScript)
@@ -57,5 +63,6 @@ if (-not $url) {
     }
     if (-not $url) { throw "工作台未能启动。请查看 $workbenchRoot\runtime 中的日志。" }
 }
+if ($Page -ne 'home') { $url += '#' + $Page }
 Start-Process -FilePath $chrome -ArgumentList @($url)
 Write-Output $url

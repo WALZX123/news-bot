@@ -2,6 +2,17 @@
 
 在本机采集 RSS 新闻，做选稿、AI 摘要和周期报告，在工作台预览简报后发送到钉钉。支持定时运行和独立重跑失败的报告周期。
 
+## 日常入口
+
+| 双击根目录文件 | 打开的页面 |
+| --- | --- |
+| [启动工作台.cmd](启动工作台.cmd) | 总览、选稿、简报、发布台、运行记录和系统设置 |
+| [打开新闻库.cmd](打开新闻库.cmd) | 搜索稿件、查看摘要和同事件候选、选稿 |
+| [打开事件与选题.cmd](打开事件与选题.cmd) | 整理时间线、证据和笔记，导出 Word、CSV、Markdown 或 JSON |
+| [打开来源管理.cmd](打开来源管理.cmd) | 查看订阅健康与访问限制，识别等待和受限来源 |
+
+这些入口共用一个本机工作台，打开页面不会启动定时采集或推送。更新后首次启动会校验并按需重建页面。如提示版本变化，保存编辑，双击 [停止工作台.cmd](停止工作台.cmd)，再打开所需入口。独立自动化另行管理。详见[工作台说明](workbench/README.md)和[选题流程](docs/RESEARCH.md)。
+
 ## Windows 快速开始
 
 准备 Python 3.13、Node.js 24、MySQL 8.0 和 Google Chrome。把 Python 与 Node 加入 PATH，再在项目根目录按顺序执行。
@@ -21,12 +32,11 @@
    .\.venv\Scripts\python.exe -B main.py --check-db
    ```
 
-3. 构建工作台。
+3. 安装工作台依赖。首次启动由脚本构建页面。
 
    ```powershell
    Push-Location workbench
    npm.cmd ci
-   npm.cmd run build
    Pop-Location
    ```
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -110,9 +111,64 @@ def wait_until(result, running, message):
     raise RuntimeError(message)
 
 
+def fingerprint(paths):
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(path.relative_to(ROOT.parent).as_posix().encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def frontend_version():
+    return fingerprint([ROOT / name for name in ("package.json", "package-lock.json", "tsconfig.json", "index.html")]
+                       + [p for p in (ROOT / "src").rglob("*") if p.is_file()])
+
+
+def asset_version():
+    return fingerprint(p for p in (ROOT / "dist").rglob("*") if p.is_file())
+
+
+def release_version():
+    return fingerprint([ROOT / "start.py", ROOT / "server.ts", ROOT.parent / "main.py",
+                        *ROOT.glob("backend/**/*.py"), *ROOT.parent.glob("src/**/*.py"),
+                        *[p for p in (ROOT / "dist").rglob("*") if p.is_file()]])
+
+
+def prepare(runtime):
+    with instance_lock(runtime / "launch.lock") as acquired:
+        status = active_status(runtime)
+        stamp = runtime / "frontend.json"
+        version = frontend_version()
+        built = read_json(stamp)
+        ready = ((ROOT / "dist/index.html").is_file() and built.get("source") == version
+                 and built.get("assets") == asset_version())
+        if not acquired:
+            if status and ready and status.get("release") == release_version():
+                return
+            raise RuntimeError("工作台正在启动或版本已变化。请保存编辑，停止工作台后重新打开。")
+        if status:
+            raise RuntimeError("检测到运行中的工作台，请先保存编辑并停止工作台。")
+        if ready:
+            return
+        print("正在同步工作台页面…", flush=True)
+        node = shutil.which("node")
+        compiler = ROOT / "node_modules/typescript/bin/tsc"
+        vite = ROOT / "node_modules/vite/bin/vite.js"
+        if not node or not compiler.is_file() or not vite.is_file():
+            raise RuntimeError("请检查 Node.js 24 并在 workbench 目录执行 npm.cmd ci。")
+        for command in ([node, compiler, "--noEmit"], [node, vite, "build"]):
+            if subprocess.run(command, cwd=ROOT).returncode:
+                raise RuntimeError("工作台构建失败，请检查上面的错误。")
+        if frontend_version() != version:
+            raise RuntimeError("构建期间源码发生变化，请重新启动。")
+        assets = asset_version()
+        stamp.write_text(json.dumps({"source": version, "assets": assets}), encoding="utf-8")
+
+
 def run(runtime):
     if not (ROOT / "dist" / "index.html").is_file():
         raise RuntimeError("页面尚未构建，请进入 workbench 执行 npm.cmd run build。")
+    release = release_version()
     node = shutil.which("node")
     if not node:
         raise RuntimeError("需要 Node.js 24。请通过工作台启动脚本加载工作区环境。")
@@ -173,7 +229,7 @@ def run(runtime):
 
             port = wait_until(gateway_port, lambda: gateway.poll() is None and thread.is_alive(),
                               "网页服务未就绪，请查看 runtime/gateway.log。")
-            status = {"instance": instance, "port": port, "backend_port": data_port,
+            status = {"release": release, "instance": instance, "port": port, "backend_port": data_port,
                       "url": f"http://{HOST}:{port}/", "pid": os.getpid(), "gateway_pid": gateway.pid}
             status_tmp.write_text(json.dumps(status, indent=2), encoding="utf-8")
             status_tmp.replace(status_path)
@@ -200,11 +256,16 @@ def run(runtime):
 def main():
     parser = argparse.ArgumentParser(description="本地新闻工作台")
     actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--prepare", action="store_true")
     actions.add_argument("--status", action="store_true")
     actions.add_argument("--stop", action="store_true")
     args = parser.parse_args()
     runtime = Path(os.environ.get("NEWS_WORKBENCH_RUNTIME", ROOT / "runtime")).resolve()
     runtime.mkdir(parents=True, exist_ok=True)
+
+    if args.prepare:
+        prepare(runtime)
+        return
 
     if args.status or args.stop:
         status = active_status(runtime)
