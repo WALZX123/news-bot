@@ -45,7 +45,12 @@ try {
   await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
   await until("(location.hash='sources',true)");
   await until("document.querySelector('[aria-label=健康统计周期]') && document.body.innerText.includes('wire')");
-  console.log('Source health view OK');
+  await until("(location.hash='home',true)");
+  await until("document.querySelector('.hero') && document.querySelector('.gate-stats button:nth-child(3)') && (document.querySelector('.gate-stats button:nth-child(3)').click(),true)");
+  await until("document.querySelector('.gate-panel details[open] .gate-line')?.innerText.includes('wire')");
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await until("document.querySelector('.gate-panel').scrollWidth <= document.querySelector('.gate-panel').clientWidth");
+  console.log('Source health, home filters and compact access panel OK');
   console.log('Chrome: event selection, topic save and reload OK');
 } finally {
   socket.send(JSON.stringify({id:++seq,method:'Browser.close'}));

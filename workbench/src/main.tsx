@@ -151,7 +151,7 @@ function NewsRows({ items, open, selected, toggle }: { items: Article[]; open: (
   </li>)}</ul>;
 }
 
-function Overview({ summary, busy, open, go, create }: { summary?: Summary; busy: boolean; open: (row: Article) => void; go: (page: Page) => void; create: () => void }) {
+function Overview({ summary, version, onAccess, busy, open, go, create }: { summary?: Summary; version:number; onAccess:(filter:string)=>void; busy: boolean; open: (row: Article) => void; go: (page: Page) => void; create: () => void }) {
   const [preferredRange, setRange] = useState<string>();
   const range = preferredRange ?? (summary?.archive.length && summary.series.every(row => row.count === 0) ? 'archive' : 'week');
   const count = summary?.counts;
@@ -171,14 +171,15 @@ function Overview({ summary, busy, open, go, create }: { summary?: Summary; busy
       <div>
         <div className="hero-label"><span className="hero-badge"><Activity size={13} /> 编辑工作区</span></div>
         <h1>新闻总览</h1>
-        <p>查看采集、整理稿件，掌握每条新闻的进度。</p>
+        <p>查看采集状态，追踪事件，整理证据与研究资料。</p>
       </div>
-      <div className="hero-actions"><button className="button primary" onClick={create}><Plus size={17} /> 新建简报</button></div>
+      <div className="hero-actions"><button className="button secondary" onClick={()=>go('research')}><FileChartColumn size={16}/>事件与选题</button><button className="button primary" onClick={create}><Plus size={17} /> 新建简报</button></div>
     </section>
     <div className="stat-grid">{items.map(({ label, value, icon: Icon, tone, info, page }) => <button className="stat-card card" key={label} onClick={() => go(page)}>
       <div className="stat-top"><span className={'stat-icon ' + tone}><Icon size={19} /></span><ArrowUpRight size={15} className="stat-arrow" /></div>
       <div className="stat-label">{label}</div><strong>{digits(value)}</strong><span className="stat-info">{info}</span>
     </button>)}</div>
+    <AccessPanel home version={version} browse={onAccess}/>
     <div className="overview-grid">
       <section className="card activity-card">
         <header className="card-heading"><div><h2>采集趋势</h2><p>按新闻入库时间统计</p></div>
@@ -271,6 +272,42 @@ function sourceReliability(row: Source) {
   return attempts ? (row.successes ?? 0) / attempts : null;
 }
 
+type Gate = {name:string; state:'clear'|'restricted'|'unchecked'|'feed'|'site'; until:number|null};
+type Gates = {rows:Gate[]; checked:number; gap:number; interval:number};
+const held = (row:Source)=>['robots_denied','robots_unavailable','feed_cooldown','site_cooldown'].includes(row.error||'');
+const gateNames = {clear:'无本地等待',restricted:'规则限制',unchecked:'待查规则',feed:'订阅间隔',site:'站点等待'};
+const localTime = (seconds:number)=>new Date(seconds*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+function AccessPanel({home,version,browse,initial}:{home?:boolean;version:number;browse?:(filter:string)=>void;initial?:string}) {
+  const [tick,setTick] = useState(0);
+  const [filter,setFilter] = useState(initial || 'attention');
+  const {value,problem,busy} = useData<Gates>('access',version+tick);
+  useEffect(()=>{
+    const timer = setInterval(()=>{if(!document.hidden)setTick(t=>t+1)},60000);
+    return ()=>clearInterval(timer);
+  },[]);
+  if(problem || !value) return <section className="card gate-panel" role="status">{problem?'访问记录暂不可用，请稍后刷新。':'正在读取本地访问记录…'}</section>;
+  const waiting = value.rows.filter(r=>r.state==='site'||r.state==='feed');
+  const restricted = value.rows.filter(r=>r.state==='restricted');
+  const unchecked = value.rows.filter(r=>r.state==='unchecked');
+  const shown = value.rows.filter(r=>filter==='all'||(filter==='attention'?r.state!=='clear':filter==='waiting'?waiting.includes(r):r.state===filter));
+  return <section className="card gate-panel">
+    <header><div><h2><Clock3 size={17}/> 采集访问状态</h2>
+      <small>北京时间 {localTime(value.checked)} · 只读本地记录</small></div>
+      {home?<button className="button quiet" onClick={()=>browse?.('all')}>查看来源 <ArrowRight size={15}/></button>:
+        <button className="button secondary" disabled={busy} onClick={()=>setTick(t=>t+1)}><RefreshCw size={14}/>刷新访问记录</button>}
+    </header>
+    <div className="gate-stats">{([['waiting','正在等待',waiting.length],['restricted','规则限制',restricted.length],['unchecked','待查规则',unchecked.length],['all','全部来源',value.rows.length]] as const).map(([id,label,count])=>
+      <button key={id} aria-pressed={!home && filter===id} onClick={()=>home?browse?.(id):setFilter(filter===id?'attention':id)}><b>{count}</b>{label}</button>)}</div>
+    {!home && <>
+      <p>同一主机串行 · 至少间隔 {value.gap} 秒 · 同一订阅至少间隔 {value.interval/60} 分钟。等待结束后仍需检查站点规则及授权。</p>
+      <details open={filter!=='attention'}><summary>{filter==='attention'?'待关注来源':'筛选结果'} · {shown.length} 路</summary>
+      {shown.map(r=><div className="gate-line" key={r.name}><strong>{r.name}</strong>
+        <span className={'badge '+(r.state==='restricted'?'red':r.state==='clear'?'green':'neutral')}>{gateNames[r.state]}</span>
+        <small>{r.until?(r.state==='restricted'?'规则缓存到期 ':'本地等待至 ')+localTime(r.until):r.state==='unchecked'?'采集时检查规则':'仍需遵守站点条款'}</small></div>)}</details>
+    </>}
+  </section>;
+}
+
 function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source) => void; browse: (source: string) => void}) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
@@ -282,7 +319,7 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
   const term = search.trim().toLowerCase();
   const filtered = rows.filter(row => {
     const matches = !term || row.name.toLowerCase().includes(term) || (row.url && new URL(row.url).hostname.includes(term));
-    const state = row.error ? 'error' : row.checked ? 'success' : 'unchecked';
+    const state = held(row) ? 'held' : row.error ? 'error' : row.checked ? 'success' : 'unchecked';
     return matches && (status === 'all' || status === state);
   });
   if (sort === 'slow') filtered.sort((a,b)=>duration(b)-duration(a));
@@ -291,8 +328,8 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
   if (sort === 'reliability') filtered.sort((a, b) => (sourceReliability(a) ?? 2) - (sourceReliability(b) ?? 2));
   return <>
     <section className="card" style={{padding:16,marginBottom:12}}>
-      <strong>来源健康 · {rows.length} 路</strong>　最近失败 {rows.filter(r=>r.error).length} 路　已入库但近 7 天无新增 {rows.filter(r=>r.count && !r.recent_count).length} 路
-      <p className="operation-note">按北京时间自然日统计。耗时包含启动、请求、解析和超时回收。空订阅计为成功，无样本显示 —。</p>
+      <strong>来源健康 · {rows.length} 路</strong>　最近失败 {rows.filter(r=>r.error && !held(r)).length} 路　最近受限 {rows.filter(held).length} 路　已入库但近 7 天无新增 {rows.filter(r=>r.count && !r.recent_count).length} 路
+      <p className="operation-note">按北京时间自然日统计。耗时包含启动、请求、解析和超时回收。空订阅计为成功，受限记录仍计入尝试次数，无样本显示 —。</p>
       <label className="select-control"><select aria-label="健康统计周期" value={period} onChange={e=>setPeriod(e.target.value)}>
         <option value="1">今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option>
       </select><ChevronDown size={14}/></label>
@@ -300,7 +337,7 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
     <div className="card filters">
       <label className="filter-search"><Search size={17} /><input aria-label="搜索订阅源" placeholder="搜索来源名或域名" value={search} maxLength={150} onChange={event => setSearch(event.target.value)} /></label>
       <label className="select-control"><ListFilter size={16} /><select aria-label="订阅源状态" value={status} onChange={event => setStatus(event.target.value)}>
-        <option value="all">全部状态</option><option value="success">最近成功</option><option value="error">最近失败</option><option value="unchecked">暂无记录</option>
+        <option value="all">全部状态</option><option value="success">最近成功</option><option value="error">最近失败</option><option value="held">最近受限</option><option value="unchecked">暂无记录</option>
       </select><ChevronDown size={14} /></label>
       <label className="select-control"><select aria-label="订阅源排序" value={sort} onChange={event => setSort(event.target.value)}>
         <option value="default">订阅顺序</option><option value="volume">近 7 天入库最多</option><option value="reliability">累计成功率从低到高</option><option value="period">本期成功率从低到高</option><option value="slow">本期耗时从高到低</option>
@@ -315,7 +352,7 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
           <td><div className="source-name"><span className="stat-icon amber"><Rss size={16} /></span>
             <div><button className="record-link" onClick={() => browse(row.name)} title={'查看 ' + row.name + ' 的新闻'}>{row.name}</button>
               <small>{row.url ? new URL(row.url).hostname : '暂无链接'}</small></div></div></td>
-          <td><span className={'badge ' + (row.error ? 'red' : row.checked ? 'green' : 'neutral')} title={row.error || undefined}><i />
+          <td><span className={'badge ' + (held(row) ? 'neutral' : row.error ? 'red' : row.checked ? 'green' : 'neutral')} title={row.error || undefined}><i />
             {row.error ? issueNames[row.error] || '采集异常' : !row.checked ? '暂无抓取记录' : row.returned === 0 ? '源可用 · 无合格条目' : '最近抓取成功'}</span>
             {row.checked && <div className="operation-note">{fmt(row.checked, true)} · 合格 {digits(row.returned ?? 0)}</div>}</td>
           <td>{sample ? <><strong>{(100*rate(row)).toFixed(1)}% · {sample.ok}/{sample.attempts} 次</strong>
@@ -333,8 +370,8 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
   </>;
 }
 
-function DataPage({ page, version, draftState, retry, inspect, go, create, browseSource }: {
-  page: Exclude<Page,'research'|'home'|'news'|'publish'|'automation'|'settings'>; version: number; draftState: ReturnType<typeof useData<Draft[]>>;
+function DataPage({ page, accessFilter, version, draftState, retry, inspect, go, create, browseSource }: {
+  accessFilter:string; page: Exclude<Page,'research'|'home'|'news'|'publish'|'automation'|'settings'>; version: number; draftState: ReturnType<typeof useData<Draft[]>>;
   retry: () => void; inspect: (key: string | number) => void; go: (page: Page) => void; create: () => void;
   browseSource: (source: string) => void;
 }) {
@@ -360,6 +397,7 @@ function DataPage({ page, version, draftState, retry, inspect, go, create, brows
       <button className="button secondary" onClick={() => setDraftTrash(value => !value)}>{draftTrash ? '返回草稿' : '回收站'}</button>
       <button className="button primary" onClick={create}><Plus size={17} />新建简报</button>
     </div> : page === 'sources' ? <button className="button primary" onClick={() => setSourceEdit('new')}><Plus size={17} />添加来源</button> : undefined} />
+    {page==='sources' && <AccessPanel version={version} initial={accessFilter}/>}
     {sourceEdit && <SourceEditor key={sourceEdit === 'new' ? 'new' : sourceEdit.name}
       item={sourceEdit === 'new' ? undefined : sourceEdit} request={api}
       completed={() => { setSourceEdit(null); retry(); }} cancel={() => setSourceEdit(null)} />}
@@ -485,6 +523,7 @@ function DraftEditor({ initial, saved, notify, archive }: { initial: Draft; save
 function App() {
   const readPage = (): Page => navigation.some(item => item.id === location.hash.slice(1)) ? location.hash.slice(1) as Page : 'home';
   const [page, setPage] = useState(readPage);
+  const [accessFilter,setAccessFilter] = useState('attention');
   const [query, setQuery] = useState('');
   const [newsSource, setNewsSource] = useState('');
   const [researchOpened,setResearchOpened] = useState(false);
@@ -526,6 +565,7 @@ function App() {
     return () => clearTimeout(timer);
   }, [message]);
   function go(next: Page) {
+    setAccessFilter('attention');
     setPage(next);
     location.hash = next;
     setMobileNav(false);
@@ -634,7 +674,7 @@ function App() {
           <div className="breadcrumb"><span>工作区</span><ChevronRight size={13} /><span>{current.label}</span></div>
           {(page === 'home' || page === 'automation') && <CollectControl request={api} completed={refresh} />}
           {(researchOpened || page==='research') && <div hidden={page!=='research'}><Research request={api} selected={[...selected.values()]} version={version}/></div>}
-          {page==='research' ? null : page==='home' ? <>{summary.problem && <Failure message={summary.problem} retry={refresh} />}<Overview summary={summary.value} busy={summary.busy} open={openArticle} go={go} create={create} /></>
+          {page==='research' ? null : page==='home' ? <>{summary.problem && <Failure message={summary.problem} retry={refresh} />}<Overview onAccess={filter=>{go('sources');setAccessFilter(filter)}} version={version} summary={summary.value} busy={summary.busy} open={openArticle} go={go} create={create} /></>
             : page==='news' ? <NewsLibrary query={query} setQuery={setQuery} source={newsSource} setSource={setNewsSource} selected={selected} toggle={toggle} open={openArticle} create={create} addNews={() => setPanel({type:'news-edit'})} publish={() => go('publish')} version={version} retry={refresh} />
               : page==='publish' ? <PublishingDesk request={api} items={[...selected.values()]}
                   setItems={items => setSelected(new Map(items.flatMap(item => {
@@ -644,7 +684,7 @@ function App() {
                   render={(markdown, visible_links) => <PreviewContent preview={{markdown, visible_links}} />} />
               : page==='automation' ? <AutomationPanel request={api} />
               : page==='settings' ? <SettingsPanel request={api} />
-              : <DataPage key={page} page={page} version={version} draftState={draftState} retry={refresh} inspect={inspect} go={go} create={create} browseSource={browseSource} />}
+              : <DataPage accessFilter={accessFilter} key={page} page={page} version={version} draftState={draftState} retry={refresh} inspect={inspect} go={go} create={create} browseSource={browseSource} />}
         </div>
         <footer className="workspace-footer"><span>新闻工作台</span><span>来源数据按北京时间展示</span></footer>
       </main>

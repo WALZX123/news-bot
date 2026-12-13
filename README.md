@@ -66,6 +66,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\automation.ps1 -Mode C
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\automation.ps1 -Action Status
 ```
 
+首页「采集访问状态」可按等待、规则限制、待查规则跳转到来源管理。页面可见时每分钟读取本地访问记录，也可手动刷新，不请求新闻网站。时间表示当前配置地址的本地等待期限或规则缓存到期时间，不预测跳转目标、下一次实际采集或站点许可。最近受限和最近失败分开展示，历史成功率仍以全部尝试为分母。
+
 ## 低负担采集
 
 只配置已核对站点条款、用途和访问频率的公开 RSS/Atom 或已获许可的订阅。若条款不明、要求更严格或运营方提出异议，暂停该来源，先确认许可。公开可访问、robots.txt 缺失或允许都不等于转载、再分发或交给模型处理的授权。保留出处，避免收集无关个人信息。禁止绕过登录、付费墙、验证码或封禁。

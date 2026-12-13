@@ -169,7 +169,7 @@ export function SettingsPanel({ request }: { request: Request }) {
         </p>}
       </>}
       {tab === 'automation' && schedule && <>
-        <h2>采集与推送</h2><p className="operation-note">推送窗口按北京时间计算，结束时间填 24 表示当天结束。</p>
+        <h2>采集与推送</h2><p className="operation-note">推送窗口按北京时间计算，结束时间填 24 表示当天结束。调度间隔不改变订阅的最小访问间隔。</p>
         <div className="settings-grid">
           <NumberField label="采集间隔（分钟）" name="fetch_interval_minutes" initial={schedule.fetch_interval_minutes} min={1} max={10080} />
           <NumberField label="推送开始（小时）" name="window_start" initial={schedule.window_start} min={0} max={23} />
@@ -180,7 +180,7 @@ export function SettingsPanel({ request }: { request: Request }) {
           <NumberField label="新闻新鲜度（小时）" name="max_news_age_hours" initial={schedule.max_news_age_hours} min={1} max={8760} />
           <NumberField label="采集总时限（秒）" name="fetch_task_timeout" initial={schedule.fetch_task_timeout} min={1} max={600} />
         </div>
-        <label className="desk-confirm"><input name="auto_summarize" type="checkbox" defaultChecked={schedule.auto_summarize} />采集后自动生成单篇 AI 摘要</label>
+        <label className="desk-confirm"><input name="auto_summarize" type="checkbox" defaultChecked={schedule.auto_summarize} />完整模式在推送窗口内自动生成单篇 AI 摘要</label>
         <label className="desk-confirm"><input name="incremental_mode" type="checkbox" defaultChecked={schedule.incremental_mode} />自动选稿时减少与已发内容相似的新闻</label>
         <label>AI 兴趣描述<textarea name="ai_interests" rows={5} maxLength={10000} defaultValue={schedule.ai_interests} /></label>
         <div className="operation-actions"><button type="submit" className="button primary" disabled={saving}>保存调度参数</button></div>
@@ -255,6 +255,7 @@ export function AutomationPanel({ request }: { request: Request }) {
         <button className="button primary" disabled={commandPending || (state?.active && state.mode === 'full' && !state.requested_mode)} onClick={() => command('full')}>启用自动推送</button>
         <button className="button secondary" disabled={commandPending || !state?.active || state.stopping} onClick={() => command('stop')}>停止后台</button>
       </div>
+      <p className="operation-note">仅采集只入库。完整模式在窗口内可调用模型、生成报告并推送到钉钉。两种模式共用站点访问限制。</p>
       {state?.heartbeat_at && <p className="operation-note">最近心跳 {date(state.heartbeat_at)}</p>}
       {state?.requested_mode && <p className="operation-alert">本轮结束后切换到{modes[state.requested_mode]}。</p>}
       {state?.stopping && <p className="operation-alert">本轮结束后停止。</p>}

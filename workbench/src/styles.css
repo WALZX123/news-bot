@@ -299,3 +299,22 @@ tbody tr:hover { background: #f8faff; }
 .research-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding-bottom:14px; }
 .research-bar span { color:#884009; }
 @media(max-width:850px){.research-grid {grid-template-columns:1fr}.research aside {max-height:42vh}}
+
+.hero-actions {display:flex; gap:10px; flex-wrap:wrap}
+.gate-panel {padding:18px 22px;margin-bottom:16px;color:#223a5e;font-size:13px}
+.gate-panel header,.gate-panel h2,.gate-line {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.gate-panel header {justify-content:space-between}
+.gate-panel h2 {font-size:16px;margin:0 0 5px}
+.gate-panel small,.gate-panel p {font-size:12px;color:#536580;line-height:1.65}
+.gate-stats {display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
+.gate-stats button {display:flex;align-items:center;gap:10px;padding:10px 14px;background:#f4f7fb;color:#3e5272;border:1px solid transparent;border-radius:10px;font-size:13px}
+.gate-stats b {font-size:20px;font-variant-numeric:tabular-nums}
+.gate-stats button:first-child b {color:#985214}
+.gate-stats button:nth-child(2) b {color:#ab3745}
+.gate-stats button:hover,.gate-stats button[aria-pressed=true] {background:#edf4ff;border-color:#87ade9}
+.gate-panel p,.gate-panel details {margin-top:12px}
+.gate-panel summary {cursor:pointer;font-weight:600}
+.gate-line {border-top:1px solid #e4eaf3;margin-top:10px;padding-top:10px}
+.gate-line strong {overflow-wrap:anywhere}
+.gate-line small {margin-left:auto}
+@media(max-width:750px){.gate-stats{grid-template-columns:repeat(2,1fr)}.gate-panel{padding:14px}.gate-stats button{padding:8px;gap:6px}}

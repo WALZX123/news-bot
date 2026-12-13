@@ -361,6 +361,13 @@ async def sources(refresh: bool = False, include_counts: bool = True):
     return await cached("sources", 5, load_sources, refresh=refresh)
 
 
+@app.get("/access", dependencies=[Depends(authorize)])
+def access_status():
+    from src.rss_policy import access_snapshot
+    path = Path(app.state.config_path).resolve().parent / "runtime" / "rss-access.sqlite3"
+    return access_snapshot(path, config().rss_sources)
+
+
 async def source_counts():
     since = (datetime.now(timezone.utc) - timedelta(days=7)).replace(tzinfo=None)
     async with news_db() as cursor:

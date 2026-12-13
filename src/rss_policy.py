@@ -61,11 +61,53 @@ def check_rules(text, target):
     return gap
 
 
-@contextmanager
-def permit(path, parsed, target, deadline, robots):
+def identity(parsed, target):
     host = parsed.hostname.rstrip(".").lower()
     origin = parsed.scheme + "://" + parsed.netloc.lower()
     key = sha256((origin + target).encode()).hexdigest()
+    return host, origin, key
+
+
+def access_snapshot(path, sources):
+    """Local-only view. Never expose URLs, rules or query parameters."""
+    from urllib.parse import urlsplit
+    from .url_safety import normalize_http_url
+
+    now = time.time()
+    sites, feeds, rules = {}, {}, {}
+    if path.exists():
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            db.execute("BEGIN")
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "sites" in tables:
+                sites = dict(db.execute("SELECT host,until FROM sites WHERE until>?", (now,)))
+            if "feeds" in tables:
+                feeds = dict(db.execute("SELECT id,until FROM feeds WHERE until>?", (now,)))
+            if "rules" in tables:
+                rules = {origin: (expires, body) for origin, expires, body in
+                         db.execute("SELECT origin,until,body FROM rules WHERE until>?", (now,))}
+    rows = []
+    for source in sources:
+        parsed = urlsplit(normalize_http_url(source.url))
+        target = parsed.path + ("?" + parsed.query if parsed.query else "")
+        host, origin, key = identity(parsed, target)
+        until = max(feeds.get(key, 0), sites.get(host, 0))
+        expires, body = rules.get(origin, (0, ""))
+        state = "unchecked" if not expires else "clear"
+        try:
+            check_rules(body, target)
+            if until:
+                state = "site" if sites.get(host) == until else "feed"
+        except Deferred:
+            state = "restricted"
+            until = expires
+        rows.append(dict(name=source.name, state=state, until=until or None))
+    return dict(rows=rows, checked=now, gap=GAP, interval=FEED_INTERVAL)
+
+
+@contextmanager
+def permit(path, parsed, target, deadline, robots):
+    host, origin, key = identity(parsed, target)
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, timeout=2, isolation_level=None)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS sites(host TEXT PRIMARY KEY, until REAL)")

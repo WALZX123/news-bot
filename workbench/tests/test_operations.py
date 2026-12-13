@@ -269,6 +269,31 @@ reports:
                          json={"revision": archived["revision"]}).status_code)
         self.assertEqual("简报正文", self.client.get(path).json()["body"])
 
+    def test_access_snapshot_is_local_and_redacted(self):
+        from src.config import RSSSource
+        from src.rss_policy import identity
+        from urllib.parse import urlsplit
+        url = "https://example.org/feed?private=fixture"
+        source = RSSSource("wire", url)
+        path = self.path.parent/"runtime"/"rss-access.sqlite3"
+        with patch.object(service.app.state.settings, "rss_sources", [source]):
+            self.assertEqual(self.client.get("/access").json()["rows"][0]["state"], "unchecked")
+            self.assertFalse(path.exists())
+            path.parent.mkdir(exist_ok=True)
+            host, origin, key = identity(urlsplit(url), "/feed?private=fixture")
+            now = time.time()
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("CREATE TABLE sites(host,until);CREATE TABLE feeds(id,until);CREATE TABLE rules(origin,until,body);")
+                db.execute("INSERT INTO sites VALUES (?,?)", (host, now+50))
+                db.execute("INSERT INTO feeds VALUES (?,?)", (key, now+500))
+                db.commit()
+                response = self.client.get("/access")
+                self.assertNotIn("private", response.text)
+                self.assertEqual(response.json()["rows"][0], dict(name="wire",state="feed",until=now+500))
+                db.execute("INSERT INTO rules VALUES (?,?,?)", (origin,now+600,"User-agent: *\nDisallow: /feed"))
+                db.commit()
+                self.assertEqual(self.client.get("/access").json()["rows"][0]["state"], "restricted")
+
     def test_source_management_and_trial_keep_other_settings(self):
         path = "/manage/sources"
         first = self.client.get(path).json()

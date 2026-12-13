@@ -25,7 +25,7 @@ const routes = [
   { url: researchExport, methods: ['GET'] },
   { url: /^\/research$/, methods: ['GET','POST'] },
   { url: /^\/research\/(events|usage)$/, methods: ['GET'] },
-  { url: /^\/(?:health|summary|news|sources|batches|reports|drafts|settings|automation|preview)$/, methods: ['GET'] },
+  { url: /^\/(?:health|summary|news|access|sources|batches|reports|drafts|settings|automation|preview)$/, methods: ['GET'] },
   { url: /^\/news\/[0-9]+\/related$/, methods: ['GET'] },
   { url: /^\/report-jobs$/, methods: ['GET'] },
   { url: /^\/report-jobs\/retry$/, methods: ['POST'] },

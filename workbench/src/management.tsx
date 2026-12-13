@@ -88,6 +88,7 @@ export function SourceEditor({item, request, completed, cancel}: {
     {(error || notice) && <p className={'operation-alert' + (error ? ' error' : '')} role="status">{error || notice}</p>}
     <div className="operation-actions">
       <button className="button primary" type="submit" disabled={busy || !version}><Check size={16} />保存来源</button>
+      <small>试抓会访问站点，与自动采集共用访问限制。请先确认来源允许订阅和当前用途。</small>
       <button className="button secondary" type="button" disabled={busy || !url.trim()} onClick={() => execute('test')}><Play size={16} />试抓</button>
       {item && <button className="button secondary" type="button" disabled={busy || !version} onClick={() => execute('remove')}><Trash2 size={16} />移除订阅</button>}
       <button className="button secondary" type="button" disabled={busy} onClick={cancel}>取消</button>
