@@ -1,3 +1,4 @@
+import io
 import json
 import tempfile
 import unittest
@@ -8,7 +9,8 @@ from workbench import start
 
 
 class LauncherTest(unittest.TestCase):
-    def test_sync_and_running_instance(self):
+    @patch("sys.stdout", new_callable=io.StringIO)
+    def test_sync_and_running_instance(self, output):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "workbench"
             for directory in ("src", "backend", "dist", "node_modules/typescript/bin", "node_modules/vite/bin"):
@@ -23,6 +25,7 @@ class LauncherTest(unittest.TestCase):
                 start.prepare(root)
                 start.prepare(root)
                 self.assertEqual(run.call_count, 2)
+                self.assertEqual(output.getvalue().count("正在同步工作台页面"), 1)
                 (root / "dist/index.html").write_text("changed")
                 start.prepare(root)
                 self.assertEqual(run.call_count, 4)
