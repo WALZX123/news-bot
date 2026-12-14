@@ -168,8 +168,17 @@ function Overview({ summary, version, onAccess, busy, open, go, create }: { summ
   const total = activity?.reduce((n, row) => n + row.count, 0);
   return <>
     <section className="hero">
+      <svg className="atlas" aria-hidden="true" viewBox="0 0 360 360" fill="none" stroke="currentColor">
+        <g transform="rotate(-24 180 180)">
+          <circle cx="180" cy="180" r="136"/>
+          {[36,72,104,126].map(rx=><ellipse key={rx} cx="180" cy="180" rx={rx} ry="136"/>)}
+          {[-112,-76,-38,0,38,76,112].map(y=><ellipse key={y} cx="180" cy={180+y} rx={Math.sqrt(136**2-y**2)} ry="13"/>)}
+          <ellipse cx="180" cy="180" rx="176" ry="50" stroke="#ffac78" strokeWidth="2"/>
+          <circle cx="321" cy="150" r="6" fill="#ffac78"/>
+        </g>
+      </svg>
       <div>
-        <div className="hero-label"><span className="hero-badge"><Activity size={13} /> 编辑工作区</span></div>
+        <div className="hero-label"><span className="hero-badge"><Activity size={14} /> 编辑工作区</span></div>
         <h1>新闻总览</h1>
         <p>查看采集状态，追踪事件，整理证据与研究资料。</p>
       </div>
@@ -226,6 +235,9 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
   selected: Map<number, Article>; toggle: (row: Article) => void;
   open: (row: Article) => void; create: () => void; addNews: () => void; publish: () => void; version: number; retry: () => void;
 }) {
+  const [large,setLarge] = useState(()=>{
+    try { return localStorage.getItem('reader-large')==='1'; } catch { return false; }
+  });
   const [favorites,setFavorites] = useState(false);
   const [active,setActive] = useState<number>();
   const [changes,setChanges] = useState(0);
@@ -302,14 +314,18 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
               const button=next?.querySelector<HTMLButtonElement>('.news-open');
               button?.focus(); button?.click();
             }}>
-            <span className="news-title">{row.title}</span>
+            <span className="news-title" data-unread={!row.seen}>{row.title}</span>
             <span className="news-meta">{row.seen?'已读':'未读'} · {row.source} · {fmt(row.published_at||row.created_at,true)} · {statusFor(row.processing_state)[0]}</span>
           </button>
           <button className="icon-button" aria-label={'收藏 '+row.title} aria-pressed={!!row.favorite} disabled={saving||busy}
             onClick={()=>mark([row.id],'favorite',!row.favorite)}>{row.favorite?'★':'☆'}</button>
         </li>)}</ul>
-        <article key={active} className="reader-preview">{current ? <>
+        <article key={active} className="reader-preview" data-large={large}>{current ? <>
           <div className="reader-tools">
+            <button className="button secondary" aria-pressed={large} onClick={()=>{
+              setLarge(!large);
+              try { localStorage.setItem('reader-large',large?'0':'1'); } catch { /* session only */ }
+            }}>大字阅读</button>
             <button className="button secondary" onClick={()=>open(current)}>详情与同事件</button>
             <button className="button secondary" disabled={saving||busy} onClick={()=>mark([current.id],'seen',!current.seen)}>{current.seen?'标为未读':'标为已读'}</button>
           </div>
@@ -317,7 +333,7 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
           <p>{current.source} · {fmt(current.published_at||current.created_at,true)}</p>
           <p className="article-summary">{current.summary||'来源未提供摘录。'}</p>
           {external(current.url)&&<a className="button secondary" href={external(current.url)} target="_blank" rel="noreferrer">查看原文</a>}
-        </>:<Empty title="选择新闻开始阅读" text="聚焦标题后可用上下方向键切换。"/>}</article>
+        </>:<><Newspaper size={42} aria-hidden="true"/><Empty title="选择新闻开始阅读" text="聚焦标题后可用上下方向键切换。"/></>}</article>
       </div>
         : <Empty title={busy ? '正在读取新闻' : '没有符合条件的新闻'} text={busy ? undefined : '可以更换关键词或清除筛选条件。'}
           action={(query || state !== 'all' || source) ? <button className="button secondary" onClick={() => { setQuery(''); setState('all'); setSource(''); setPage(1); }}>清除筛选</button> : undefined} />}

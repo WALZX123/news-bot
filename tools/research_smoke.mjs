@@ -46,6 +46,8 @@ try {
   await until("(location.hash='news',true)");
   await until("document.querySelector('.reader-grid .news-open') && (document.querySelector('.reader-grid .news-open').click(),true)");
   await until("document.querySelector('.reader-preview')?.innerText.includes('标为未读')");
+  await until("document.querySelector('.reader-preview button[aria-pressed=false]') && (document.querySelector('.reader-preview button[aria-pressed=false]').click(),true)");
+  await until("getComputedStyle(document.querySelector('.reader-preview .article-summary')).fontSize==='20px'");
   await until("document.querySelector('.reader-grid .icon-button:enabled') && (document.querySelector('.reader-grid .icon-button').click(),true)");
   await until("!!document.querySelector('.reader-grid [aria-pressed=true]')");
   await send('Page.reload');
@@ -59,8 +61,19 @@ try {
   await until("(location.hash='home',true)");
   await until("document.querySelector('.hero') && document.querySelector('.gate-stats button:nth-child(3)') && (document.querySelector('.gate-stats button:nth-child(3)').click(),true)");
   await until("document.querySelector('.gate-panel details[open] .gate-line')?.innerText.includes('wire')");
+  await until("(location.hash='home',true)");
+  await until("!!document.querySelector('.hero .atlas') && !!document.querySelector('.stat-card strong')");
+  await sleep(400);
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+  await until("document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.hero .atlas')");
+  if(process.env.NEWS_UI_PREVIEW) {
+    const {writeFile}=await import('node:fs/promises');
+    const shot=await send('Page.captureScreenshot',{format:'jpeg',quality:85});
+    await writeFile(process.env.NEWS_UI_PREVIEW,Buffer.from(shot.data,'base64'));
+  }
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await until("document.querySelector('.gate-panel').scrollWidth <= document.querySelector('.gate-panel').clientWidth");
+  await until("document.documentElement.scrollWidth<=innerWidth && document.querySelector('.hero-actions').getBoundingClientRect().right<=innerWidth");
   console.log('Source health, home filters and compact access panel OK');
   console.log('Chrome: event selection, topic save and reload OK');
 } finally {

@@ -333,3 +333,47 @@ tbody tr:hover { background: #f8faff; }
   .reader-grid { grid-template-columns:minmax(0,1fr); }
   .reader-grid .news-rows { max-height:32vh; }
 }
+
+/* Editorial navigation and masthead */
+.sidebar { background:linear-gradient(165deg,#142b47,#102039); border-color:#142b47; }
+.side-label,.side-monitor,.sidebar nav button { color:#c2d2e6; }
+.side-monitor strong { color:white; }
+.sidebar-foot { border-color:#ffffff30; }
+.sidebar nav button:hover { background:#ffffff14; color:white; }
+.sidebar nav button.active { background:#2a4768; color:white; box-shadow:inset 3px 0 #ffab70; }
+.sidebar nav button.active svg { color:#ffbd88; }
+.sidebar :focus-visible,.hero :focus-visible { outline-color:#ffba86; outline-offset:-2px; }
+.hero { background:linear-gradient(115deg,#122641 18%,#174462 70%,#126665); border:0; color:white; }
+.hero:after { content:none; }
+.hero .atlas { position:absolute; inset:50% auto auto 58%; transform:translate(-50%,-50%); width:340px; color:#93e8e9; opacity:.32; pointer-events:none; z-index:0; }
+.hero h1 { color:white; letter-spacing:.05em; }
+.hero p { color:#d4e7f3; }
+.hero-badge { color:#ffca9d; background:transparent; border:0; padding:0; letter-spacing:.12em; font-size:12px; }
+.hero .button.primary { color:#35251d; background:#ffb47e; border-color:#ffb47e; }
+.hero .button.primary:hover { background:#ffcea8; }
+.stat-card { border-top:3px solid var(--accent); }
+.stat-card:has(.indigo) { --accent:#726acb; }
+.stat-card:has(.blue) { --accent:#4386db; }
+.stat-card:has(.mint) { --accent:#20977b; }
+.stat-card:has(.amber) { --accent:#da8842; }
+.page-title h1 { border-left:5px solid #e4894e; padding-left:12px; line-height:1.15; }
+@media (prefers-reduced-motion:no-preference) {
+  .stat-card { transition:transform .16s,box-shadow .16s; }
+  .stat-card:hover { transform:translateY(-2px); }
+}
+.reader-grid .news-title { font-size:14px; font-weight:500; color:#52657b; }
+.reader-grid [data-unread=true] { font-weight:700; color:#142b47; }
+.reader-grid [data-unread=true]:before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:#206dc8; margin:0 7px 2px 0; }
+.reader-grid .icon-button { font-size:20px; }
+.reader-preview { background:#fffcf5; color:#252f3e; }
+.reader-preview > svg { display:block; margin:40px auto 0; color:#a06737; }
+.reader-preview h3 { font:700 22px/1.5 "Songti SC","SimSun",serif; }
+.reader-preview h3+p { color:#626b77; font-size:12px; padding-bottom:14px; border-bottom:1px solid #e8dece; }
+.reader-preview .article-summary { font-size:16px; line-height:1.95; }
+.reader-preview[data-large=true] .article-summary { font-size:20px; }
+.reader-preview[data-large=true] h3 { font-size:26px; }
+@media(max-width:700px) {
+  .hero { flex-direction:column; align-items:flex-start; }
+  .hero-actions { align-self:flex-start; }
+  .hero .atlas { left:90%; opacity:.18; }
+}
