@@ -15,7 +15,7 @@ import './styles.css';
 import { Research } from './research';
 
 type Page = 'research' | 'home' | 'news' | 'publish' | 'sources' | 'batches' | 'reports' | 'drafts' | 'automation' | 'settings';
-type Article = { id: number; title: string; summary: string; source: string; url: string | null; processing_state: string; skip_reason: string; published_at: string | null; created_at: string; revision: string };
+type Article = { seen?: boolean; favorite?: boolean; id: number; title: string; summary: string; source: string; url: string | null; processing_state: string; skip_reason: string; published_at: string | null; created_at: string; revision: string };
 type NewsPage = { items: Article[]; total: number; page: number; size: number };
 type Segment = { day: string; count: number };
 type Summary = {
@@ -125,7 +125,7 @@ function useData<T>(path: string | null, refresh: number) {
     });
     return () => abort.abort();
   }, [path, refresh]);
-  return { value, problem, busy };
+  return { value, problem, busy, setValue };
 }
 const write = (method: string, body: object): RequestInit => ({
   method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -221,11 +221,16 @@ function PageTitle({ title, detail, actions }: { title: string; detail: string; 
 const isArchived = (article: Article) => article.skip_reason?.startsWith('operator_archived:');
 const canEditNews = (article: Article) => !isArchived(article) && ['pending','skipped'].includes(article.processing_state);
 
-function NewsLibrary({ query, setQuery, source, setSource, selected, toggle, open, create, addNews, publish, version, retry }: {
-  query: string; setQuery: (value: string) => void; source: string; setSource: (value: string) => void;
+function NewsLibrary({ research, query, setQuery, source, setSource, selected, toggle, open, create, addNews, publish, version, retry }: {
+  research: () => void; query: string; setQuery: (value: string) => void; source: string; setSource: (value: string) => void;
   selected: Map<number, Article>; toggle: (row: Article) => void;
   open: (row: Article) => void; create: () => void; addNews: () => void; publish: () => void; version: number; retry: () => void;
 }) {
+  const [favorites,setFavorites] = useState(false);
+  const [active,setActive] = useState<number>();
+  const [changes,setChanges] = useState(0);
+  const [saving,setSaving] = useState(false);
+  const [error,setError] = useState('');
   const cleanQuery = query.trim();
   const [{ query: effectiveQuery, page }, setSearchPage] = useState({ query: cleanQuery, page: 1 });
   const [state, setState] = useState('all');
@@ -236,10 +241,31 @@ function NewsLibrary({ query, setQuery, source, setSource, selected, toggle, ope
     return () => clearTimeout(timer);
   }, [cleanQuery]);
   const setPage = (page: number) => setSearchPage({ query: effectiveQuery, page });
-  const search = new URLSearchParams({ q: effectiveQuery, state, source, page: String(page) });
-  const { value, busy: loading, problem } = useData<NewsPage>('news?' + search, version);
+  const search = new URLSearchParams({ q: effectiveQuery, state, source, favorites:String(favorites), page: String(page) });
+  const { value, setValue, busy: loading, problem } = useData<NewsPage>('news?' + search, version + changes);
   const busy = loading || effectiveQuery !== cleanQuery;
   const sources = useData<Pick<Source, 'name'>[]>('sources?include_counts=false', version);
+  const rows = value?.items || [];
+  const index = rows.findIndex(row=>row.id===active);
+  const current = rows[index];
+  async function mark(ids:number[],field:'favorite'|'seen',next:boolean) {
+    setSaving(true);
+    setError('');
+    try {
+      await api('reading',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ids,field,value:next})});
+      if(favorites && field==='favorite' && !next) setChanges(n=>n+1);
+      else setValue(old=>old && {...old, items:old.items.map(r=>ids.includes(r.id)?{...r,[field]:next}:r)});
+    } catch(e) { setError((e as Error).message); }
+    finally { setSaving(false); }
+  }
+  function read(row:Article) {
+    setActive(row.id);
+    if(!row.seen) void mark([row.id],'seen',true);
+  }
+  useEffect(()=>{
+    if(!busy && !problem && page>1 && value && !rows.length) setPage(Math.max(1,Math.ceil(value.total/value.size)));
+  },[busy,problem,page,value]);
   const totalPages = Math.max(1, Math.ceil((value?.total || 0) / (value?.size || 12)));
   return <>
     <PageTitle title="新闻库" detail="筛选新闻、查看原文，把选中的稿件整理成简报。"
@@ -256,7 +282,43 @@ function NewsLibrary({ query, setQuery, source, setSource, selected, toggle, ope
           {sources.value?.map(s => <option key={s.name}>{s.name}</option>)}</select><ChevronDown size={14} /></label>
         <span className="filter-total">{busy ? '读取中…' : '共 ' + digits(value?.total) + ' 条'}</span>
       </div>
-      {value?.items.length ? <NewsRows items={value.items} open={open} selected={selected} toggle={toggle} />
+      <div className="reader-tools">
+        <button className="button secondary" aria-pressed={favorites} onClick={()=>{setFavorites(!favorites);setPage(1)}}>{favorites?'★ 仅看收藏':'☆ 仅看收藏'}</button>
+        <button className="button secondary" disabled={saving||busy||!!problem||!rows.some(r=>!r.seen)} onClick={()=>mark(rows.map(r=>r.id),'seen',true)}>本页标为已读</button>
+        <button className="button secondary" disabled={!selected.size} onClick={research}>带选稿去选题 · {selected.size}</button>
+        {error && <span role="alert">{error}</span>}
+      </div>
+      {problem ? null : rows.length ? <div className="reader-grid">
+        <ul className="news-rows" aria-label="新闻阅读列表">{rows.map(row=><li key={row.id} className={row.id===active?'reading-now':''}>
+          <input type="checkbox" aria-label={'选择 '+row.title} checked={selected.has(row.id)}
+            disabled={!selected.has(row.id)&&!canEditNews(row)} onChange={()=>toggle(row)}/>
+          <button className="news-open" aria-current={row.id===active} aria-disabled={saving||busy} onClick={()=>{if(!saving&&!busy) read(row)}}
+            onKeyDown={e=>{
+              if(saving||busy) return;
+              if(e.key!=='ArrowDown'&&e.key!=='ArrowUp') return;
+              e.preventDefault();
+              const li=e.currentTarget.closest('li');
+              const next=e.key==='ArrowDown'?li?.nextElementSibling:li?.previousElementSibling;
+              const button=next?.querySelector<HTMLButtonElement>('.news-open');
+              button?.focus(); button?.click();
+            }}>
+            <span className="news-title">{row.title}</span>
+            <span className="news-meta">{row.seen?'已读':'未读'} · {row.source} · {fmt(row.published_at||row.created_at,true)} · {statusFor(row.processing_state)[0]}</span>
+          </button>
+          <button className="icon-button" aria-label={'收藏 '+row.title} aria-pressed={!!row.favorite} disabled={saving||busy}
+            onClick={()=>mark([row.id],'favorite',!row.favorite)}>{row.favorite?'★':'☆'}</button>
+        </li>)}</ul>
+        <article key={active} className="reader-preview">{current ? <>
+          <div className="reader-tools">
+            <button className="button secondary" onClick={()=>open(current)}>详情与同事件</button>
+            <button className="button secondary" disabled={saving||busy} onClick={()=>mark([current.id],'seen',!current.seen)}>{current.seen?'标为未读':'标为已读'}</button>
+          </div>
+          <h3>{current.title}</h3>
+          <p>{current.source} · {fmt(current.published_at||current.created_at,true)}</p>
+          <p className="article-summary">{current.summary||'来源未提供摘录。'}</p>
+          {external(current.url)&&<a className="button secondary" href={external(current.url)} target="_blank" rel="noreferrer">查看原文</a>}
+        </>:<Empty title="选择新闻开始阅读" text="聚焦标题后可用上下方向键切换。"/>}</article>
+      </div>
         : <Empty title={busy ? '正在读取新闻' : '没有符合条件的新闻'} text={busy ? undefined : '可以更换关键词或清除筛选条件。'}
           action={(query || state !== 'all' || source) ? <button className="button secondary" onClick={() => { setQuery(''); setState('all'); setSource(''); setPage(1); }}>清除筛选</button> : undefined} />}
       <footer className="pages"><span>{selected.size ? '已选 ' + selected.size + ' 条' : '每页 12 条'}</span><div><button className="icon-button" aria-label="上一页" disabled={page <= 1 || busy} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /></button><span>{page} / {totalPages}</span><button className="icon-button" aria-label="下一页" disabled={page >= totalPages || busy} onClick={() => setPage(page + 1)}><ChevronRight size={17} /></button></div></footer>
@@ -675,7 +737,7 @@ function App() {
           {(page === 'home' || page === 'automation') && <CollectControl request={api} completed={refresh} />}
           {(researchOpened || page==='research') && <div hidden={page!=='research'}><Research request={api} selected={[...selected.values()]} version={version}/></div>}
           {page==='research' ? null : page==='home' ? <>{summary.problem && <Failure message={summary.problem} retry={refresh} />}<Overview onAccess={filter=>{go('sources');setAccessFilter(filter)}} version={version} summary={summary.value} busy={summary.busy} open={openArticle} go={go} create={create} /></>
-            : page==='news' ? <NewsLibrary query={query} setQuery={setQuery} source={newsSource} setSource={setNewsSource} selected={selected} toggle={toggle} open={openArticle} create={create} addNews={() => setPanel({type:'news-edit'})} publish={() => go('publish')} version={version} retry={refresh} />
+            : page==='news' ? <NewsLibrary research={()=>go('research')} query={query} setQuery={setQuery} source={newsSource} setSource={setNewsSource} selected={selected} toggle={toggle} open={openArticle} create={create} addNews={() => setPanel({type:'news-edit'})} publish={() => go('publish')} version={version} retry={refresh} />
               : page==='publish' ? <PublishingDesk request={api} items={[...selected.values()]}
                   setItems={items => setSelected(new Map(items.flatMap(item => {
                     const row = selected.get(item.id);

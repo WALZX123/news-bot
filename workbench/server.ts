@@ -22,6 +22,7 @@ const contentTypes: Record<string, string> = {
 };
 const researchExport = /^\/research\/[0-9]+\/export\/(?:docx|csv)$/;
 const routes = [
+  { url: /^\/reading$/, methods: ['POST'] },
   { url: researchExport, methods: ['GET'] },
   { url: /^\/research$/, methods: ['GET','POST'] },
   { url: /^\/research\/(events|usage)$/, methods: ['GET'] },

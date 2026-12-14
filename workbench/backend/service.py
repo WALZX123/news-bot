@@ -226,11 +226,47 @@ async def load_summary():
             "configuration":{"interval":cfg.fetch_interval_minutes,"start":cfg.push_time_window.start,
                               "end":cfg.push_time_window.end,"interest":cfg.ai_interests}}
 
+class ReadingChange(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=50)
+    field: str = Field(pattern="^(seen|favorite)$")
+    value: bool
+
+
+@app.post("/reading", dependencies=[Depends(authorize)])
+def change_reading(change: ReadingChange):
+    if any(not 0 < i < 2**63 for i in change.ids):
+        raise HTTPException(400, "新闻编号无效")
+    workspace = research_workspace()
+    column = "seen" if change.field == "seen" else "favorite"
+    with draft_db() as db:
+        db.executemany(f"""INSERT INTO reading(workspace,article,{column}) VALUES (?,?,?)
+            ON CONFLICT(workspace,article) DO UPDATE SET {column}=excluded.{column}""",
+                       [(workspace, i, change.value) for i in set(change.ids)])
+    return {"ok": True}
+
+
+def reading_rows(ids=None):
+    with draft_db() as db:
+        if ids is None:
+            return [row[0] for row in db.execute(
+                "SELECT article FROM reading WHERE workspace=? AND favorite=1", (research_workspace(),))]
+        marks = ",".join("?" for _ in ids)
+        return {row["article"]: dict(seen=bool(row["seen"]), favorite=bool(row["favorite"]))
+                for row in db.execute(f"SELECT * FROM reading WHERE workspace=? AND article IN ({marks})",
+                                      (research_workspace(), *ids))}
+
+
 @app.get("/news", dependencies=[Depends(authorize)])
-async def news(q: str = Query("",max_length=150), state: str = Query("all"), source: str = Query("",max_length=128),
+async def news(favorites: bool = False, q: str = Query("",max_length=150), state: str = Query("all"), source: str = Query("",max_length=128),
          page: int = Query(1,ge=1,le=10000), size: int = Query(12,ge=1,le=50)):
     clauses = ["skip_reason LIKE %s" if state == "archived" else "COALESCE(skip_reason, '') NOT LIKE %s"]
     args = [ARCHIVE_PATTERN]
+    if favorites:
+        ids = await asyncio.to_thread(reading_rows)
+        if not ids:
+            return {"items": [], "total": 0, "page": page, "size": size}
+        clauses.append("id IN (" + ",".join(["%s"] * len(ids)) + ")")
+        args.extend(ids)
     if state == "archived":
         pass
     elif state in {"fresh_pending","expired"}:
@@ -264,6 +300,10 @@ async def news(q: str = Query("",max_length=150), state: str = Query("all"), sou
             await cursor.execute(f"SELECT {COLUMNS} FROM news_items"+conditions+
                            " ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s",tuple(args+[size,offset]))
             items = [article(row) for row in await cursor.fetchall()]
+    if items:
+        flags = await asyncio.to_thread(reading_rows, [item["id"] for item in items])
+        for item in items:
+            item.update(flags.get(item["id"], {"seen": False, "favorite": False}))
     return {"items":items,"total":total,"page":page,"size":size}
 
 
@@ -699,6 +739,9 @@ def initialize_drafts():
     runtime.mkdir(parents=True, exist_ok=True)
     with draft_db() as connection:
         connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("""CREATE TABLE IF NOT EXISTS reading (
+            workspace TEXT NOT NULL, article INTEGER NOT NULL, seen INTEGER DEFAULT 0,
+            favorite INTEGER DEFAULT 0, PRIMARY KEY(workspace, article))""")
         connection.execute("""CREATE TABLE IF NOT EXISTS research (
             id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, revision INTEGER NOT NULL,
             updated TEXT NOT NULL, payload TEXT NOT NULL)""")

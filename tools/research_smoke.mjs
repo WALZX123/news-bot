@@ -43,6 +43,17 @@ try {
   await send('Page.reload');
   await sleep(600);
   await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
+  await until("(location.hash='news',true)");
+  await until("document.querySelector('.reader-grid .news-open') && (document.querySelector('.reader-grid .news-open').click(),true)");
+  await until("document.querySelector('.reader-preview')?.innerText.includes('标为未读')");
+  await until("document.querySelector('.reader-grid .icon-button:enabled') && (document.querySelector('.reader-grid .icon-button').click(),true)");
+  await until("!!document.querySelector('.reader-grid [aria-pressed=true]')");
+  await send('Page.reload');
+  await sleep(600);
+  await until("!!document.querySelector('.reader-grid [aria-pressed=true]')");
+  await until("document.querySelector('.reader-tools button') && (document.querySelector('.reader-tools button').click(),true)");
+  await until("document.querySelectorAll('.reader-grid li').length===1 && document.querySelector('.reader-grid .news-meta').innerText.includes('已读')");
+  console.log('Reading state and favorite filter OK');
   await until("(location.hash='sources',true)");
   await until("document.querySelector('[aria-label=健康统计周期]') && document.body.innerText.includes('wire')");
   await until("(location.hash='home',true)");
