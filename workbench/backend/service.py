@@ -245,11 +245,14 @@ def change_reading(change: ReadingChange):
     return {"ok": True}
 
 
-def reading_rows(ids=None):
+def reading_rows(ids=None, favorites=False, unread=False):
     with draft_db() as db:
         if ids is None:
+            condition = "favorite=1" if favorites else "seen=1"
+            if favorites and unread:
+                condition += " AND seen=0"
             return [row[0] for row in db.execute(
-                "SELECT article FROM reading WHERE workspace=? AND favorite=1", (research_workspace(),))]
+                f"SELECT article FROM reading WHERE workspace=? AND {condition}", (research_workspace(),))]
         marks = ",".join("?" for _ in ids)
         return {row["article"]: dict(seen=bool(row["seen"]), favorite=bool(row["favorite"]))
                 for row in db.execute(f"SELECT * FROM reading WHERE workspace=? AND article IN ({marks})",
@@ -257,16 +260,18 @@ def reading_rows(ids=None):
 
 
 @app.get("/news", dependencies=[Depends(authorize)])
-async def news(favorites: bool = False, q: str = Query("",max_length=150), state: str = Query("all"), source: str = Query("",max_length=128),
+async def news(favorites: bool = False, unread: bool = False, q: str = Query("",max_length=150), state: str = Query("all"), source: str = Query("",max_length=128),
          page: int = Query(1,ge=1,le=10000), size: int = Query(12,ge=1,le=50)):
     clauses = ["skip_reason LIKE %s" if state == "archived" else "COALESCE(skip_reason, '') NOT LIKE %s"]
     args = [ARCHIVE_PATTERN]
-    if favorites:
-        ids = await asyncio.to_thread(reading_rows)
-        if not ids:
+    if favorites or unread:
+        ids = await asyncio.to_thread(reading_rows, None, favorites, unread)
+        if favorites and not ids:
             return {"items": [], "total": 0, "page": page, "size": size}
-        clauses.append("id IN (" + ",".join(["%s"] * len(ids)) + ")")
-        args.extend(ids)
+        if ids:
+            operator = "IN" if favorites else "NOT IN"
+            clauses.append(f"id {operator} (" + ",".join(["%s"] * len(ids)) + ")")
+            args.extend(ids)
     if state == "archived":
         pass
     elif state in {"fresh_pending","expired"}:

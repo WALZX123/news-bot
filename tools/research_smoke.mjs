@@ -55,14 +55,16 @@ try {
   await until("!!document.querySelector('.reader-grid [aria-pressed=true]')");
   await until("document.querySelector('.reader-tools button') && (document.querySelector('.reader-tools button').click(),true)");
   await until("document.querySelectorAll('.reader-grid li').length===1 && document.querySelector('.reader-grid .news-meta').innerText.includes('已读')");
-  console.log('Reading state and favorite filter OK');
+  await until("document.querySelector('[data-filter=unread]') && (document.querySelector('[data-filter=unread]').click(),true)");
+  await until("document.body.innerText.includes('没有符合条件的新闻')");
+  console.log('Reading state, favorite and unread filters OK');
   await until("(location.hash='sources',true)");
   await until("document.querySelector('[aria-label=健康统计周期]') && document.body.innerText.includes('wire')");
   await until("(location.hash='home',true)");
   await until("document.querySelector('.hero') && document.querySelector('.gate-stats button:nth-child(3)') && (document.querySelector('.gate-stats button:nth-child(3)').click(),true)");
   await until("document.querySelector('.gate-panel details[open] .gate-line')?.innerText.includes('wire')");
   await until("(location.hash='home',true)");
-  await until("!!document.querySelector('.hero .atlas') && !!document.querySelector('.stat-card strong')");
+  await until("!!document.querySelector('.hero .atlas') && !!document.querySelector('.recent .news-title')");
   await sleep(400);
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
   await until("document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.hero .atlas')");

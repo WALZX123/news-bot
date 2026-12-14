@@ -184,6 +184,10 @@ function Overview({ summary, version, onAccess, busy, open, go, create }: { summ
       </div>
       <div className="hero-actions"><button className="button secondary" onClick={()=>go('research')}><FileChartColumn size={16}/>事件与选题</button><button className="button primary" onClick={create}><Plus size={17} /> 新建简报</button></div>
     </section>
+    <section className="card recent">
+      <header className="card-heading"><div><h2>最近入库</h2><p>按入库时间排列 · 最多展示 6 条</p></div><button className="button quiet" onClick={() => go('news')}>查看新闻库 <ArrowRight size={15} /></button></header>
+      {summary?.recent.length ? <NewsRows items={summary.recent} open={open} /> : <Empty title={busy ? '正在读取新闻库' : '暂无入库新闻'} />}
+    </section>
     <div className="stat-grid">{items.map(({ label, value, icon: Icon, tone, info, page }) => <button className="stat-card card" key={label} onClick={() => go(page)}>
       <div className="stat-top"><span className={'stat-icon ' + tone}><Icon size={19} /></span><ArrowUpRight size={15} className="stat-arrow" /></div>
       <div className="stat-label">{label}</div><strong>{digits(value)}</strong><span className="stat-info">{info}</span>
@@ -217,10 +221,7 @@ function Overview({ summary, version, onAccess, busy, open, go, create }: { summ
         <div className="interest"><span>关注方向</span><p>{summary?.configuration.interest || '暂未配置兴趣筛选'}</p></div>
       </section>
     </div>
-    <section className="card recent">
-      <header className="card-heading"><div><h2>最近入库</h2><p>按入库时间排列</p></div><button className="button quiet" onClick={() => go('news')}>查看新闻库 <ArrowRight size={15} /></button></header>
-      {summary?.recent.length ? <NewsRows items={summary.recent} open={open} /> : <Empty title={busy ? '正在读取新闻库' : '暂无入库新闻'} />}
-    </section>
+
   </>;
 }
 
@@ -238,6 +239,7 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
   const [large,setLarge] = useState(()=>{
     try { return localStorage.getItem('reader-large')==='1'; } catch { return false; }
   });
+  const [unread,setUnread] = useState(false);
   const [favorites,setFavorites] = useState(false);
   const [active,setActive] = useState<number>();
   const [changes,setChanges] = useState(0);
@@ -253,7 +255,7 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
     return () => clearTimeout(timer);
   }, [cleanQuery]);
   const setPage = (page: number) => setSearchPage({ query: effectiveQuery, page });
-  const search = new URLSearchParams({ q: effectiveQuery, state, source, favorites:String(favorites), page: String(page) });
+  const search = new URLSearchParams({ q: effectiveQuery, state, source, favorites:String(favorites), unread:String(unread), page: String(page) });
   const { value, setValue, busy: loading, problem } = useData<NewsPage>('news?' + search, version + changes);
   const busy = loading || effectiveQuery !== cleanQuery;
   const sources = useData<Pick<Source, 'name'>[]>('sources?include_counts=false', version);
@@ -266,14 +268,14 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
     try {
       await api('reading',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({ids,field,value:next})});
-      if(favorites && field==='favorite' && !next) setChanges(n=>n+1);
+      if((favorites && field==='favorite' && !next) || (unread && field==='seen')) setChanges(n=>n+1);
       else setValue(old=>old && {...old, items:old.items.map(r=>ids.includes(r.id)?{...r,[field]:next}:r)});
     } catch(e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }
   function read(row:Article) {
     setActive(row.id);
-    if(!row.seen) void mark([row.id],'seen',true);
+    if(!unread && !row.seen) void mark([row.id],'seen',true);
   }
   useEffect(()=>{
     if(!busy && !problem && page>1 && value && !rows.length) setPage(Math.max(1,Math.ceil(value.total/value.size)));
@@ -296,8 +298,11 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
       </div>
       <div className="reader-tools">
         <button className="button secondary" aria-pressed={favorites} onClick={()=>{setFavorites(!favorites);setPage(1)}}>{favorites?'★ 仅看收藏':'☆ 仅看收藏'}</button>
+        <button className="button secondary" aria-pressed={unread} data-filter="unread" disabled={saving}
+          onClick={()=>{setUnread(!unread);setPage(1)}}>仅看未读</button>
         <button className="button secondary" disabled={saving||busy||!!problem||!rows.some(r=>!r.seen)} onClick={()=>mark(rows.map(r=>r.id),'seen',true)}>本页标为已读</button>
         <button className="button secondary" disabled={!selected.size} onClick={research}>带选稿去选题 · {selected.size}</button>
+        {unread && <small>预览保留未读，点击「标为已读」后移出列表。</small>}
         {error && <span role="alert">{error}</span>}
       </div>
       {problem ? null : rows.length ? <div className="reader-grid">
@@ -336,7 +341,7 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
         </>:<><Newspaper size={42} aria-hidden="true"/><Empty title="选择新闻开始阅读" text="聚焦标题后可用上下方向键切换。"/></>}</article>
       </div>
         : <Empty title={busy ? '正在读取新闻' : '没有符合条件的新闻'} text={busy ? undefined : '可以更换关键词或清除筛选条件。'}
-          action={(query || state !== 'all' || source) ? <button className="button secondary" onClick={() => { setQuery(''); setState('all'); setSource(''); setPage(1); }}>清除筛选</button> : undefined} />}
+          action={(unread || favorites || query || state !== 'all' || source) ? <button className="button secondary" onClick={() => { setUnread(false); setFavorites(false); setQuery(''); setState('all'); setSource(''); setPage(1); }}>清除筛选</button> : undefined} />}
       <footer className="pages"><span>{selected.size ? '已选 ' + selected.size + ' 条' : '每页 12 条'}</span><div><button className="icon-button" aria-label="上一页" disabled={page <= 1 || busy} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /></button><span>{page} / {totalPages}</span><button className="icon-button" aria-label="下一页" disabled={page >= totalPages || busy} onClick={() => setPage(page + 1)}><ChevronRight size={17} /></button></div></footer>
     </section>
   </>;
