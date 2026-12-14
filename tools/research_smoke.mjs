@@ -27,7 +27,39 @@ async function until(expression) {
   const state=await send('Runtime.evaluate',{expression:'document.body.innerText.slice(-650)'});
   throw Error(expression+' '+state.result.value);
 }
+async function checkText(selector) {
+  await until(`(() => {
+    const el = document.querySelector('${selector}');
+    if (!el) return false;
+    const luminance = color => color.match(/\\d+/g).slice(0,3).map(n=>n/255)
+      .map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+      .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+    let parent = el;
+    while (parent && getComputedStyle(parent).backgroundColor==='rgba(0, 0, 0, 0)') parent=parent.parentElement;
+    const fg=luminance(getComputedStyle(el).color);
+    const bg=luminance(getComputedStyle(parent).backgroundColor);
+    return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5;
+  })()`);
+}
+async function theme(value) {
+  await until(`(()=>{const el=document.querySelector('.theme-picker select');if(!el)return false;
+    el.value='${value}';el.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+}
+async function checkPalette(dark) {
+  const bg=dark?'rgb(16, 24, 36)':'rgb(245, 247, 250)';
+  await until(`getComputedStyle(document.documentElement).backgroundColor==='${bg}'`);
+}
 try {
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
+  await checkPalette(true);
+  await theme('light');
+  await checkPalette(false);
+  await theme('system');
+  await checkPalette(true);
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]});
+  await checkPalette(false);
+  await theme('dark');
+  await checkPalette(true);
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:process.argv[4]});
   await until("document.querySelector('.research aside details summary') && (document.querySelector('.research aside details summary').click(),true)");
   await until("document.querySelector('.research aside details button') && (document.querySelector('.research aside details button').click(),true)");
@@ -39,13 +71,18 @@ try {
     await until(`document.querySelector('[data-export="${kind}"]:enabled') && (document.querySelector('[data-export="${kind}"]').click(),true)`);
     await until(`document.querySelector('.research-bar [role=status]').textContent.includes('${kind.toUpperCase()}')`);
   }
+  await checkText('.research textarea');
   await sleep(800);
   await send('Page.reload');
   await sleep(600);
+  await checkPalette(true);
+  await until("document.querySelector('.theme-picker select')?.value==='dark'");
+  console.log('System theme, overrides and saved preference OK');
   await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
   await until("(location.hash='news',true)");
   await until("document.querySelector('.reader-grid .news-open') && (document.querySelector('.reader-grid .news-open').click(),true)");
   await until("document.querySelector('.reader-preview')?.innerText.includes('标为未读')");
+  await checkText('.reader-preview .article-summary');
   await until("document.querySelector('.reader-preview button[aria-pressed=false]') && (document.querySelector('.reader-preview button[aria-pressed=false]').click(),true)");
   await until("getComputedStyle(document.querySelector('.reader-preview .article-summary')).fontSize==='20px'");
   await until("document.querySelector('.reader-grid .icon-button:enabled') && (document.querySelector('.reader-grid .icon-button').click(),true)");
@@ -73,6 +110,11 @@ try {
     const shot=await send('Page.captureScreenshot',{format:'jpeg',quality:85});
     await writeFile(process.env.NEWS_UI_PREVIEW,Buffer.from(shot.data,'base64'));
   }
+  await until("document.querySelector('.recent .news-open') && (document.querySelector('.recent .news-open').click(),true)");
+  await until("!!document.querySelector('.drawer') && getComputedStyle(document.querySelector('.drawer')).backgroundColor==='rgb(24, 36, 53)'");
+  await checkText('.drawer h3');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until("!document.querySelector('.drawer')");
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await until("document.querySelector('.gate-panel').scrollWidth <= document.querySelector('.gate-panel').clientWidth");
   await until("document.documentElement.scrollWidth<=innerWidth && document.querySelector('.hero-actions').getBoundingClientRect().right<=innerWidth");

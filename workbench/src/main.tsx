@@ -4,7 +4,7 @@ const Markdown = lazy(() => import('react-markdown'));
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleAlert, Clock3, Copy, Database, FileChartColumn, FilePenLine, House, Inbox, Layers3, ListFilter, Menu,
-  Newspaper, Plus, RefreshCw, Rss, Search, Send, Settings2, X,
+  Sun, Moon, Monitor, Newspaper, Plus, RefreshCw, Rss, Search, Send, Settings2, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AutomationPanel, SettingsPanel } from './operations';
@@ -603,6 +603,31 @@ function DraftEditor({ initial, saved, notify, archive }: { initial: Draft; save
   </div>;
 }
 
+type Theme = 'light' | 'dark' | 'system';
+function initialTheme(): Theme {
+  try {
+    const saved = localStorage.getItem('news-theme');
+    if(saved==='dark'||saved==='light') return saved;
+  } catch { /* Storage can be disabled. */ }
+  return 'system';
+}
+document.documentElement.dataset.theme = initialTheme();
+
+function ThemePicker() {
+  const [theme,setTheme] = useState(initialTheme);
+  const Icon = theme==='dark' ? Moon : theme==='light' ? Sun : Monitor;
+  function choose(next:Theme) {
+    document.documentElement.dataset.theme = next;
+    setTheme(next);
+    try { localStorage.setItem('news-theme',next); } catch { /* Session only. */ }
+  }
+  return <label className="theme-picker"><Icon size={17} aria-hidden="true"/>
+    <select aria-label="显示主题" value={theme} onChange={e=>choose(e.target.value as Theme)}>
+      <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
+    </select>
+  </label>;
+}
+
 function App() {
   const readPage = (): Page => navigation.some(item => item.id === location.hash.slice(1)) ? location.hash.slice(1) as Page : 'home';
   const [page, setPage] = useState(readPage);
@@ -731,6 +756,7 @@ function App() {
         <div className="brand"><span className="brand-icon"><Layers3 size={19} /></span><strong>新闻工作台</strong></div>
         <button className="open-tab" onClick={() => go('home')} title="返回总览"><CurrentIcon size={16} /><span>{current.label}</span></button>
         <button className="tab-plus icon-button" title="新建简报" aria-label="新建简报" onClick={create}><Plus size={18} /></button>
+        <ThemePicker/>
         <span className="chrome-mode"><span />本地工作区</span>
       </div>
       <div className="toolbar">
