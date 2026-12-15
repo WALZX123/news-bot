@@ -4,13 +4,14 @@ const Markdown = lazy(() => import('react-markdown'));
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleAlert, Clock3, Copy, Database, FileChartColumn, FilePenLine, House, Inbox, Layers3, ListFilter, Menu,
-  Sun, Moon, Monitor, Newspaper, Plus, RefreshCw, Rss, Search, Send, Settings2, X,
+  Newspaper, Plus, RefreshCw, Rss, Search, Send, Settings2, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AutomationPanel, SettingsPanel } from './operations';
 import { CollectControl, PublishingDesk, ReadingSummary, RelatedStories } from './editorial';
 import { ReportRetries } from './run-diagnostics';
 import { NewsEditor, SourceEditor } from './management';
+import { ThemePicker } from './ThemePicker';
 import './styles.css';
 import { Research } from './research';
 
@@ -601,31 +602,6 @@ function DraftEditor({ initial, saved, notify, archive }: { initial: Draft; save
     <div className="drawer-actions">{!initial.archived_at && <button className="button primary" disabled={busy} onClick={save}><Check size={16} />{busy ? '保存中…' : '保存草稿'}</button>}<button className="button secondary" onClick={copy}><Copy size={16} />复制</button><button className="button secondary" onClick={download}><ArrowDownToLine size={16} />下载</button>
       {!initial.archived_at && <button className="button secondary" disabled={busy} onClick={archive}>移至回收站</button>}</div>
   </div>;
-}
-
-type Theme = 'light' | 'dark' | 'system';
-function initialTheme(): Theme {
-  try {
-    const saved = localStorage.getItem('news-theme');
-    if(saved==='dark'||saved==='light') return saved;
-  } catch { /* Storage can be disabled. */ }
-  return 'system';
-}
-document.documentElement.dataset.theme = initialTheme();
-
-function ThemePicker() {
-  const [theme,setTheme] = useState(initialTheme);
-  const Icon = theme==='dark' ? Moon : theme==='light' ? Sun : Monitor;
-  function choose(next:Theme) {
-    document.documentElement.dataset.theme = next;
-    setTheme(next);
-    try { localStorage.setItem('news-theme',next); } catch { /* Session only. */ }
-  }
-  return <label className="theme-picker"><Icon size={17} aria-hidden="true"/>
-    <select aria-label="显示主题" value={theme} onChange={e=>choose(e.target.value as Theme)}>
-      <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
-    </select>
-  </label>;
 }
 
 function App() {

@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .database import NewsDatabase
+from .reading import Reading
 
 ROOT = Path(__file__).resolve().parents[1]
 BOT = Path(os.environ.get("NEWS_BOT_HOME", ROOT.parent)).resolve()
@@ -236,27 +237,20 @@ class ReadingChange(BaseModel):
 def change_reading(change: ReadingChange):
     if any(not 0 < i < 2**63 for i in change.ids):
         raise HTTPException(400, "新闻编号无效")
-    workspace = research_workspace()
-    column = "seen" if change.field == "seen" else "favorite"
     with draft_db() as db:
-        db.executemany(f"""INSERT INTO reading(workspace,article,{column}) VALUES (?,?,?)
-            ON CONFLICT(workspace,article) DO UPDATE SET {column}=excluded.{column}""",
-                       [(workspace, i, change.value) for i in set(change.ids)])
+        Reading(db, research_workspace()).mark(change.ids, change.field, change.value)
     return {"ok": True}
 
 
-def reading_rows(ids=None, favorites=False, unread=False):
+def reading_filter_ids(favorites: bool, unread: bool):
     with draft_db() as db:
-        if ids is None:
-            condition = "favorite=1" if favorites else "seen=1"
-            if favorites and unread:
-                condition += " AND seen=0"
-            return [row[0] for row in db.execute(
-                f"SELECT article FROM reading WHERE workspace=? AND {condition}", (research_workspace(),))]
-        marks = ",".join("?" for _ in ids)
-        return {row["article"]: dict(seen=bool(row["seen"]), favorite=bool(row["favorite"]))
-                for row in db.execute(f"SELECT * FROM reading WHERE workspace=? AND article IN ({marks})",
-                                      (research_workspace(), *ids))}
+        reading = Reading(db, research_workspace())
+        return reading.favorites(unread=unread) if favorites else reading.seen_ids()
+
+
+def page_flags(ids: list[int]):
+    with draft_db() as db:
+        return Reading(db, research_workspace()).flags(ids)
 
 
 @app.get("/news", dependencies=[Depends(authorize)])
@@ -265,7 +259,7 @@ async def news(favorites: bool = False, unread: bool = False, q: str = Query("",
     clauses = ["skip_reason LIKE %s" if state == "archived" else "COALESCE(skip_reason, '') NOT LIKE %s"]
     args = [ARCHIVE_PATTERN]
     if favorites or unread:
-        ids = await asyncio.to_thread(reading_rows, None, favorites, unread)
+        ids = await asyncio.to_thread(reading_filter_ids, favorites, unread)
         if favorites and not ids:
             return {"items": [], "total": 0, "page": page, "size": size}
         if ids:
@@ -306,7 +300,7 @@ async def news(favorites: bool = False, unread: bool = False, q: str = Query("",
                            " ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s",tuple(args+[size,offset]))
             items = [article(row) for row in await cursor.fetchall()]
     if items:
-        flags = await asyncio.to_thread(reading_rows, [item["id"] for item in items])
+        flags = await asyncio.to_thread(page_flags, [item["id"] for item in items])
         for item in items:
             item.update(flags.get(item["id"], {"seen": False, "favorite": False}))
     return {"items":items,"total":total,"page":page,"size":size}
@@ -744,9 +738,7 @@ def initialize_drafts():
     runtime.mkdir(parents=True, exist_ok=True)
     with draft_db() as connection:
         connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute("""CREATE TABLE IF NOT EXISTS reading (
-            workspace TEXT NOT NULL, article INTEGER NOT NULL, seen INTEGER DEFAULT 0,
-            favorite INTEGER DEFAULT 0, PRIMARY KEY(workspace, article))""")
+        Reading.initialize(connection)
         connection.execute("""CREATE TABLE IF NOT EXISTS research (
             id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, revision INTEGER NOT NULL,
             updated TEXT NOT NULL, payload TEXT NOT NULL)""")
