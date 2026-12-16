@@ -63,6 +63,7 @@ class AIConfig:
 class RSSSource:
     name: str = ""
     url: str = ""
+    local_body: bool = False
 
 
 @dataclass
@@ -208,6 +209,8 @@ def validate_config(cfg: AppConfig) -> AppConfig:
             raise ValueError("rss_sources entries must be RSS sources")
         _string(source.name, "rss_sources.name", required=True, limit=128)
         _string(source.url, "rss_sources.url", required=True)
+        if type(source.local_body) is not bool:
+            raise ValueError("local_body must be a boolean")
         validate_network_url(source.url, cfg.allow_private_rss_hosts, resolve=False)
         if source.name in names:
             raise ValueError("rss_sources names must be unique")

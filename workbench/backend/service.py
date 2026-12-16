@@ -29,7 +29,7 @@ BOT = Path(os.environ.get("NEWS_BOT_HOME", ROOT.parent)).resolve()
 sys.path.insert(0, str(BOT))
 from .news_management import ARCHIVE_PATTERN, NewsConflict, change_news, edit_values, revision
 from .related import EVENT_WINDOW, MAX_CANDIDATES, article_time, related_stories
-from src import usage as model_usage
+from src import article_content, usage as model_usage
 from src.related import event_groups
 from src.config import load_config, resolve_config_path
 from src.diagnostics import failure_code
@@ -314,6 +314,18 @@ async def news(favorites: bool = False, unread: bool = False, q: str = Query("",
         for item in items:
             item.update(flags.get(item["id"], {"seen": False, "favorite": False}))
     return {"items":items,"total":total,"page":page,"size":size}
+
+
+@app.get("/news/{article_id}/content", dependencies=[Depends(authorize)])
+async def news_content(article_id: int):
+    row, = await selected_articles([article_id])
+    return await asyncio.to_thread(article_content.lookup, await editorial_config(), row)
+
+
+@app.delete("/news/{article_id}/content", dependencies=[Depends(authorize)])
+async def expire_content(article_id: int):
+    row, = await selected_articles([article_id])
+    return {"removed": await asyncio.to_thread(article_content.expire, await editorial_config(), row)}
 
 
 @app.get("/news/{article_id}/related", dependencies=[Depends(authorize)])

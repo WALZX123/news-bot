@@ -101,6 +101,7 @@ try {
   await search('');
   await until("document.querySelector('.reader-grid .news-open') && (document.querySelector('.reader-grid .news-open').click(),true)");
   await until("document.querySelector('.reader-preview')?.innerText.includes('标为未读')");
+  await until("document.querySelector('.reader-preview .article-summary')?.textContent.length>500");
   await checkText('.reader-preview .article-summary');
   await until("document.querySelector('.reader-preview button[aria-pressed=false]') && (document.querySelector('.reader-preview button[aria-pressed=false]').click(),true)");
   await until("getComputedStyle(document.querySelector('.reader-preview .article-summary')).fontSize==='20px'");

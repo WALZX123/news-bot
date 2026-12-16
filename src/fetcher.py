@@ -46,6 +46,7 @@ class FetchBatch(list):
         super().__init__(items)
         self.failures = failures
         self.failed_sources = list(failed_sources)
+        self.bodies = []
 
 
 def _health_path(path=None):
@@ -272,6 +273,11 @@ def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hour
                 url = normalize_http_url(entry.get('link', '').strip())
             except UnsafeURLError:
                 continue
+            if source.local_body and title:
+                from .article_content import extract
+                body = extract(entry)
+                if body:
+                    metrics.setdefault("bodies", []).append((source, url, title, body))
             published = _parse_date(entry.get('published_parsed')) or _parse_date(entry.get('updated_parsed'))
             if published and (published < now - timedelta(hours=max_news_age_hours)
                               or published > now + timedelta(minutes=5)):
@@ -401,7 +407,10 @@ def fetch_all(sources, timeout=15, *, allow_private_hosts=None, max_news_age_hou
             logger.warning("RSS health summary unavailable")
     failures = [{"source": source.name, "code": errors.get(index, "timeout")}
                 for index, source in enumerate(sources) if index not in batches]
-    return FetchBatch(by_url.values(), failures=len(failures), failed_sources=failures)
+    result = FetchBatch(by_url.values(), failures=len(failures), failed_sources=failures)
+    result.bodies = [body for _, metrics, _ in records if not metrics["error"]
+                     for body in metrics.get("bodies", [])]
+    return result
 
 
 def _print_health_report(health_path=None):

@@ -16,7 +16,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def check(cfg, root, chrome):
     conf = root / "fixture.yaml"
-    conf.write_text(json.dumps({"mysql": asdict(cfg), "rss_sources":[{"name":"wire","url":"https://example.org/feed"}]}), encoding="utf-8")
+    conf.write_text(json.dumps({"mysql": asdict(cfg), "rss_sources":[{"name":"wire","url":"https://example.org/feed","local_body":True}]}), encoding="utf-8")
+    from tools.backfill_content import import_feed
+    from src.config import load_config
+    from src.storage import Storage
+    settings = load_config(str(conf))
+    store = Storage(cfg)
+    archive = root / "fixture.xml"
+    archive.write_text('<rss version="2.0"><channel><item><title>Fixture</title>'
+                       '<link>https://example.org/fixture</link><description>'
+                       + "Historical paragraph " * 60 + '</description></item></channel></rss>',
+                       encoding="utf-8")
+    assert import_feed(settings, store, "wire", archive) == 1
+    assert import_feed(settings, store, "wire", archive) == 0
     ready = root / "ready.json"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

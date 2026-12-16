@@ -12,6 +12,7 @@ import { CollectControl, PublishingDesk, ReadingSummary, RelatedStories } from '
 import { ReportRetries } from './run-diagnostics';
 import { NewsEditor, SourceEditor } from './management';
 import { api, connectWorkspace, useSelection } from './workspace';
+import { ArticleContent } from './ArticleContent';
 import { ThemePicker } from './ThemePicker';
 import './styles.css';
 import { Research } from './research';
@@ -333,7 +334,7 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
           </div>
           <h3>{current.title}</h3>
           <p>{current.source} · {fmt(current.published_at||current.created_at,true)}</p>
-          <p className="article-summary">{current.summary||'来源未提供摘录。'}</p>
+          <ArticleContent key={current.id} id={current.id} summary={current.summary}/>
           {external(current.url)&&<a className="button secondary" href={external(current.url)} target="_blank" rel="noreferrer">查看原文</a>}
         </>:<><Newspaper size={42} aria-hidden="true"/><Empty title="选择新闻开始阅读" text="聚焦标题后可用上下方向键切换。"/></>}</article>
       </div>
@@ -770,7 +771,7 @@ function App() {
           {isArchived(panel.value) ? <span className="badge neutral">回收站</span> : <Badge status={panel.value.processing_state} />}</div>
         <h3>{panel.value.title}</h3>
         <ReadingSummary key={panel.value.id} id={panel.value.id} request={api} />
-        <h4>订阅源摘录</h4><p className="article-summary">{panel.value.summary || '来源未提供摘录。'}</p>
+        <ArticleContent key={"content-"+panel.value.id} id={panel.value.id} summary={panel.value.summary}/>
         {panel.value.skip_reason && !isArchived(panel.value) && <p className="result-note">筛除原因　{reasonNames[panel.value.skip_reason] || panel.value.skip_reason}</p>}
         <div className="drawer-actions">{external(panel.value.url) && <a className="button primary" href={external(panel.value.url)} target="_blank" rel="noreferrer">查看原文 <ArrowUpRight size={16} /></a>}
           <button className="button secondary" disabled={!selected.has(panel.value.id) && !canEditNews(panel.value)}

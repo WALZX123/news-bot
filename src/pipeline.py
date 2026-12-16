@@ -7,7 +7,7 @@ from datetime import timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit
 from pathlib import Path
 
-from . import analyzer, fetcher, sender
+from . import analyzer, article_content, fetcher, sender
 from .diagnostics import RunTrace
 from .related import coverage, duplicate_key, title_key
 from .storage import Storage, json_ready, utc
@@ -309,6 +309,19 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
                         result['errors'] += 1
                         step.update(status="partial", code="invalid_article")
                 step["inserted"] = result['inserted'] = storage.ingest_news(list(unique.values()),now=clock)
+                if getattr(fetched, "bodies", None):
+                    try:
+                        bodies = []
+                        for feed, url, title, body in fetched.bodies:
+                            try:
+                                bodies.append((feed, normalize_url(url), title, body))
+                            except ValueError:
+                                continue
+                        article_content.supplement(config, storage, bodies)
+                    except Exception:
+                        logger.error("Local RSS content update failed")
+                        result["errors"] += 1
+                        step.update(status="partial", code="content_failed")
         except Exception:
             collection_failed = True
             logger.error('Collection or transactional persistence failed')

@@ -27,6 +27,7 @@ ai:
   # Conservative UTF-8 byte-based reservations, not billed token measurements.
   total_token_budget: 262144
 # Empty list disables collection; pending work and reports can still run.
+# 确认该来源许可本地保存订阅长文后，才可在该来源的 name、url 同级添加 local_body: true
 rss_sources: []
 fetch_interval_minutes: 120
 # 0 removes the additional send-count limit; candidate/model budgets still apply.

@@ -27,6 +27,7 @@ const routes = [
   { url: /^\/research$/, methods: ['GET','POST'] },
   { url: /^\/research\/(events|usage)$/, methods: ['GET'] },
   { url: /^\/(?:workspace|health|summary|news|access|sources|batches|reports|drafts|settings|automation|preview)$/, methods: ['GET'] },
+  { url: /^\/news\/[0-9]+\/content$/, methods: ['GET','DELETE'] },
   { url: /^\/news\/[0-9]+\/related$/, methods: ['GET'] },
   { url: /^\/report-jobs$/, methods: ['GET'] },
   { url: /^\/report-jobs\/retry$/, methods: ['POST'] },
