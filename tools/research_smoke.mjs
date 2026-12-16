@@ -50,6 +50,17 @@ async function checkPalette(dark) {
   await until(`getComputedStyle(document.documentElement).backgroundColor==='${bg}'`);
 }
 try {
+  await verifyThemeAndResearch();
+  await verifyReading();
+  await verifySourceAndLayout();
+  console.log('Chrome: event selection, topic save and reload OK');
+} finally {
+  socket.send(JSON.stringify({id:++seq,method:'Browser.close'}));
+  await sleep(400);
+  socket.close();
+}
+
+async function verifyThemeAndResearch() {
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
   await checkPalette(true);
   await theme('light');
@@ -85,6 +96,9 @@ try {
   await until("document.querySelector('.theme-picker select')?.value==='dark'");
   console.log('System theme, overrides and saved preference OK');
   await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
+}
+
+async function verifyReading() {
   await until("(location.hash='news',true)");
   await until("document.querySelector('.reader-grid input')?.checked===false && document.body.innerText.includes('带选稿去选题 · 0')");
   async function search(value) {
@@ -115,6 +129,9 @@ try {
   await until("document.querySelector('[data-filter=unread]') && (document.querySelector('[data-filter=unread]').click(),true)");
   await until("document.body.innerText.includes('没有符合条件的新闻')");
   console.log('Reading state, favorite and unread filters OK');
+}
+
+async function verifySourceAndLayout() {
   await until("(location.hash='sources',true)");
   await until("document.querySelector('[aria-label=摘录质量]')?.innerText.includes('可能截断') && document.body.innerText.includes('已开启长文保存')");
   await until("document.querySelector('[aria-label=健康统计周期]') && document.body.innerText.includes('wire')");
@@ -140,9 +157,4 @@ try {
   await until("document.querySelector('.gate-panel').scrollWidth <= document.querySelector('.gate-panel').clientWidth");
   await until("document.documentElement.scrollWidth<=innerWidth && document.querySelector('.hero-actions').getBoundingClientRect().right<=innerWidth");
   console.log('Source health, home filters and compact access panel OK');
-  console.log('Chrome: event selection, topic save and reload OK');
-} finally {
-  socket.send(JSON.stringify({id:++seq,method:'Browser.close'}));
-  await sleep(400);
-  socket.close();
 }

@@ -22,7 +22,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .database import NewsDatabase
-from .reading import Reading
+from . import drafts as draft_routes
+from .reading import Reading, filter_clause
 
 ROOT = Path(__file__).resolve().parents[1]
 BOT = Path(os.environ.get("NEWS_BOT_HOME", ROOT.parent)).resolve()
@@ -273,9 +274,9 @@ async def news(favorites: bool = False, unread: bool = False, q: str = Query("",
         if favorites and not ids:
             return {"items": [], "total": 0, "page": page, "size": size}
         if ids:
-            operator = "IN" if favorites else "NOT IN"
-            clauses.append(f"id {operator} (" + ",".join(["%s"] * len(ids)) + ")")
-            args.extend(ids)
+            predicate, params = await asyncio.to_thread(filter_clause, ids, favorites)
+            clauses.append(predicate)
+            args.extend(params)
     if state == "archived":
         pass
     elif state in {"fresh_pending","expired"}:
@@ -768,11 +769,7 @@ def initialize_drafts():
         connection.execute("""CREATE TABLE IF NOT EXISTS research (
             id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, revision INTEGER NOT NULL,
             updated TEXT NOT NULL, payload TEXT NOT NULL)""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS drafts (
-            id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL,
-            article_ids TEXT NOT NULL, updated_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, archived_at TEXT)""")
-        if "archived_at" not in {row["name"] for row in connection.execute("PRAGMA table_info(drafts)")}:
-            connection.execute("ALTER TABLE drafts ADD COLUMN archived_at TEXT")
+        draft_routes.initialize(connection)
 
 
 @contextmanager
@@ -781,107 +778,6 @@ def draft_db():
         connection.row_factory = sqlite3.Row
         with connection:
             yield connection
-
-
-def draft_row(row):
-    if row is None:
-        raise HTTPException(404,"草稿不存在")
-    item=dict(row)
-    item["article_ids"]=json.loads(item["article_ids"])
-    return item
-
-class DraftCreate(BaseModel):
-    article_ids: list[int] = Field(default_factory=list,max_length=20)
-
-class DraftUpdate(BaseModel):
-    title: str = Field(min_length=1,max_length=160)
-    body: str = Field(max_length=25000)
-    revision: int = Field(ge=1)
-
-
-class DraftVersion(BaseModel):
-    revision: int = Field(ge=1)
-
-def single_line(value):
-    return " ".join(value.split())
-
-@app.get("/drafts", dependencies=[Depends(authorize)])
-def drafts(archived: bool = False):
-    with draft_db() as connection:
-        condition = "IS NOT NULL" if archived else "IS NULL"
-        rows = connection.execute(f"""SELECT id,title,article_ids,updated_at,revision,archived_at FROM drafts
-            WHERE archived_at {condition} ORDER BY updated_at DESC,id DESC LIMIT 100""")
-        return [draft_row(row) for row in rows]
-
-@app.get("/drafts/{draft_id}", dependencies=[Depends(authorize)])
-def get_draft(draft_id: int):
-    with draft_db() as connection:
-        return draft_row(connection.execute("SELECT * FROM drafts WHERE id=?",(draft_id,)).fetchone())
-
-@app.post("/drafts", status_code=201, dependencies=[Depends(authorize)])
-async def create_draft(data: DraftCreate):
-    ids=list(dict.fromkeys(data.article_ids))
-    rows=[]
-    if ids:
-        async with news_db() as cursor:
-            await cursor.execute(f"SELECT {COLUMNS} FROM news_items WHERE id IN ({','.join(['%s']*len(ids))})"
-                                 " AND COALESCE(skip_reason,'') NOT LIKE %s", (*ids, ARCHIVE_PATTERN))
-            found={row["id"]:article(row) for row in await cursor.fetchall()}
-        if len(found)!=len(ids):
-            raise HTTPException(409,"部分新闻已不在新闻库，请刷新后重试。")
-        rows=[found[i] for i in ids]
-    title="新闻简报草稿"
-    sections=[]
-    for number,row in enumerate(rows,1):
-        url = row["url"] or "暂无原文链接"
-        sections.append(f"## {number}. {single_line(row['title'])}\n\n{single_line(row['summary'])}\n\n来源：{single_line(row['source'])}\n原文：{url}")
-    body="\n\n".join(sections)
-    return await asyncio.to_thread(insert_draft, title, body, ids)
-
-
-def insert_draft(title, body, ids):
-    with draft_db() as connection:
-        cursor=connection.execute("INSERT INTO drafts(title,body,article_ids,updated_at) VALUES(?,?,?,?)",
-                                  (title,body,json.dumps(ids),datetime.now(timezone.utc).isoformat()))
-        return draft_row(connection.execute("SELECT * FROM drafts WHERE id=?",(cursor.lastrowid,)).fetchone())
-
-@app.put("/drafts/{draft_id}", dependencies=[Depends(authorize)])
-def update_draft(draft_id: int, data: DraftUpdate):
-    if not data.title.strip():
-        raise HTTPException(422,"请输入简报标题")
-    with draft_db() as connection:
-        cursor=connection.execute("""UPDATE drafts SET title=?,body=?,updated_at=?,revision=revision+1
-            WHERE id=? AND revision=? AND archived_at IS NULL""",(data.title.strip(),data.body,datetime.now(timezone.utc).isoformat(),draft_id,data.revision))
-        row=connection.execute("SELECT * FROM drafts WHERE id=?",(draft_id,)).fetchone()
-        if cursor.rowcount!=1 and row is not None:
-            raise HTTPException(409,"草稿已经更新，请重新打开后再保存。")
-        return draft_row(row)
-
-
-def change_draft_archive(draft_id, expected, archive):
-    condition = "IS NULL" if archive else "IS NOT NULL"
-    now = datetime.now(timezone.utc).isoformat()
-    with draft_db() as connection:
-        updated = connection.execute(f"""UPDATE drafts SET archived_at=?, updated_at=?, revision=revision+1
-            WHERE id=? AND revision=? AND archived_at {condition}""",
-            (now if archive else None, now, draft_id, expected))
-        if not updated.rowcount:
-            if not connection.execute("SELECT 1 FROM drafts WHERE id=?",(draft_id,)).fetchone():
-                raise HTTPException(404,"草稿不存在。")
-            raise HTTPException(409,"简报状态已更新，请刷新后再操作。")
-    return Response(status_code=204)
-
-
-@app.delete("/drafts/{draft_id}", status_code=204, dependencies=[Depends(authorize)])
-def archive_draft(draft_id: int, data: DraftVersion):
-    return change_draft_archive(draft_id, data.revision, True)
-
-
-@app.post("/drafts/{draft_id}/restore", status_code=204, dependencies=[Depends(authorize)])
-def restore_draft(draft_id: int, data: DraftVersion):
-    return change_draft_archive(draft_id, data.revision, False)
-
-
 
 
 class ResearchItem(BaseModel):
@@ -1025,3 +921,7 @@ async def save_research(topic: ResearchTopic):
             raise HTTPException(422, "标记原文支持时请填写事实和证据。")
         payload["items"].append(dict(item.model_dump(), article=record))
     return await asyncio.to_thread(persist_topic, topic, json.dumps(payload, ensure_ascii=False))
+
+
+app.include_router(draft_routes.build_router(draft_db, research_workspace, news_db, article, COLUMNS),
+                   dependencies=[Depends(authorize)])

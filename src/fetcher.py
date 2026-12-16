@@ -6,7 +6,8 @@ than using environment proxies that could re-resolve a checked hostname.
 """
 import calendar
 from contextlib import closing
-from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeout
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import html
@@ -368,23 +369,38 @@ def fetch_all(sources, timeout=15, *, allow_private_hosts=None, max_news_age_hou
     if len(sources) > 100:
         raise ValueError('At most 100 RSS sources are allowed')
     deadline = time.monotonic() + task_timeout
-    executor = ThreadPoolExecutor(max_workers=min(len(sources), 10))
+    queues = {}
+    for index, source in enumerate(sources):
+        host = (urlsplit(source.url).hostname or "").rstrip(".").casefold()
+        queues.setdefault(host, deque()).append(index)
+    ready = deque(queues)
+    workers = min(len(ready), 10)
     observations = [[] for _ in sources]
-    futures = {executor.submit(fetch_source, source, timeout, allow_private_hosts=allow_private_hosts,
-        max_news_age_hours=max_news_age_hours, max_response_bytes=max_response_bytes,
-        task_timeout=task_timeout, now=now, health_path=health_path, _deadline=deadline, _observations=observations[index]): index
-        for index, source in enumerate(sources)}
-    batches, errors = {}, {}
-    try:
-        for future in as_completed(futures, timeout=task_timeout + .6):
-            try:
-                batches[futures[future]] = future.result()
-            except FetchError as error:
-                errors[futures[future]] = error.code
-    except FuturesTimeout:
-        logger.warning('RSS batch deadline exceeded')
-    finally:
-        executor.shutdown(wait=True, cancel_futures=True)
+    batches, errors, running = {}, {}, {}
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        while (ready or running) and time.monotonic() < deadline:
+            while ready and len(running) < workers:
+                host = ready.popleft()
+                index = queues[host].popleft()
+                future = executor.submit(
+                    fetch_source, sources[index], timeout, allow_private_hosts=allow_private_hosts,
+                    max_news_age_hours=max_news_age_hours, max_response_bytes=max_response_bytes,
+                    task_timeout=task_timeout, now=now, health_path=health_path,
+                    _deadline=deadline, _observations=observations[index])
+                running[future] = host, index
+            done, _ = wait(running, timeout=max(0, deadline-time.monotonic()) + .6,
+                           return_when=FIRST_COMPLETED)
+            if not done:
+                logger.warning("RSS batch deadline exceeded")
+                break
+            for future in done:
+                host, index = running.pop(future)
+                if queues[host]:
+                    ready.append(host)
+                try:
+                    batches[index] = future.result()
+                except FetchError as error:
+                    errors[index] = error.code
     records = [record for slot in observations for record in slot]
     if records:
         try:
@@ -408,7 +424,7 @@ def fetch_all(sources, timeout=15, *, allow_private_hosts=None, max_news_age_hou
     failures = [{"source": source.name, "code": errors.get(index, "timeout")}
                 for index, source in enumerate(sources) if index not in batches]
     result = FetchBatch(by_url.values(), failures=len(failures), failed_sources=failures)
-    result.bodies = [body for _, metrics, _ in records if not metrics["error"]
+    result.bodies = [body for index in sorted(batches) for _, metrics, _ in observations[index] if not metrics["error"]
                      for body in metrics.get("bodies", [])]
     return result
 

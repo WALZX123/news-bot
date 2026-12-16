@@ -1,4 +1,5 @@
 """Workspace reading marks. The caller owns the connection and transaction."""
+import json
 import sqlite3
 from typing import Literal
 
@@ -32,10 +33,31 @@ class Reading:
 
     def favorites(self, *, unread: bool) -> list[int]:
         rows = self.db.execute("""SELECT article FROM reading
-            WHERE workspace=? AND favorite=1 AND (?=0 OR seen=0)""", (self.workspace, unread))
+            WHERE workspace=? AND favorite=1 AND (?=0 OR seen=0) ORDER BY article""", (self.workspace, unread))
         return [row[0] for row in rows]
 
     def seen_ids(self) -> list[int]:
-        rows = self.db.execute("SELECT article FROM reading WHERE workspace=? AND seen=1",
+        rows = self.db.execute("SELECT article FROM reading WHERE workspace=? AND seen=1 ORDER BY article",
                                (self.workspace,))
         return [row[0] for row in rows]
+
+
+def filter_clause(ids, favorites):
+    """Build a MySQL 8 predicate with bounded parameters, even for large histories."""
+    operator = "IN" if favorites else "NOT IN"
+    if not ids:
+        return ("FALSE" if favorites else "TRUE"), ()
+    if len(ids) <= 256:
+        return f"id {operator} (" + ",".join(["%s"] * len(ids)) + ")", tuple(ids)
+    # Consecutive read history often compresses to a few inclusive ranges.
+    ranges = []
+    for value in ids:
+        if ranges and ranges[-1][1] + 1 == value:
+            ranges[-1][1] = value
+        else:
+            ranges.append([value, value])
+            if len(ranges) > 32:
+                table = "JSON_TABLE(%s, '$[*]' COLUMNS(article BIGINT PATH '$')) AS marks"
+                return f"id {operator} (SELECT article FROM {table})", (json.dumps(ids, separators=(",", ":")),)
+    where = " OR ".join(["id BETWEEN %s AND %s"] * len(ranges))
+    return ("" if favorites else "NOT ") + "(" + where + ")", tuple(v for pair in ranges for v in pair)

@@ -1,0 +1,18 @@
+:root {
+  --ink: light-dark(#202b3b, #edf3fc);
+  --muted: light-dark(#67748a, #aebed4);
+  --line: light-dark(#e2e8f0, #394b62);
+  --paper: light-dark(#fff, #182435);
+  --blue: #1763dc;
+  --blue-ink: light-dark(#1953a9, #96c5ff);
+  --soft-blue: #e9f1ff;
+  --radius: 17px;
+  --text-secondary: light-dark(#52627a, #cbd8eb);
+  --divider: light-dark(#edf1f6, #394b62);
+  --caption: light-dark(#62718a, #aebed4);
+  --surface-hover: light-dark(#f8faff, #202e40);
+  --surface-selected: light-dark(#eaf2ff, #243d60);
+  --heading-accent: light-dark(#214578, #96c5ff);
+  --radius-8: 8px;
+  --radius-10: 10px;
+}

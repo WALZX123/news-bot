@@ -1,9 +1,11 @@
+import { NewsLibrary } from './NewsLibrary';
+import { type Article, useData, PageTitle, Failure, Empty, fmt, digits, external, statusFor, isArchived, canEditNews } from './libraryShared';
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 const Markdown = lazy(() => import('react-markdown'));
 import {
-  Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight,
-  CircleAlert, Clock3, Copy, Database, FileChartColumn, FilePenLine, House, Inbox, Layers3, ListFilter, Menu,
+  Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight,
+  Clock3, Copy, Database, FileChartColumn, FilePenLine, House, Inbox, Layers3, ListFilter, Menu,
   Newspaper, Plus, RefreshCw, Rss, Search, Send, Settings2, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -19,8 +21,6 @@ import './styles.css';
 import { Research } from './research';
 
 type Page = 'research' | 'home' | 'news' | 'publish' | 'sources' | 'batches' | 'reports' | 'drafts' | 'automation' | 'settings';
-type Article = { seen?: boolean; favorite?: boolean; id: number; title: string; summary: string; source: string; url: string | null; processing_state: string; skip_reason: string; published_at: string | null; created_at: string; revision: string };
-type NewsPage = { items: Article[]; total: number; page: number; size: number };
 type Segment = { day: string; count: number };
 type Summary = {
   counts: { total: number; pending: number; expired: number; batched: number; skipped: number; sent: number; reports: number; sources: number; last_ingested: string | null };
@@ -58,15 +58,6 @@ const navigation: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: 'automation', label: '自动化运行', icon: Activity },
   { id: 'settings', label: '系统设置', icon: Settings2 },
 ];
-const statusNames: Record<string, [string, string]> = {
-  manual_ready: ['手动待发送', 'amber'], manual_send_failed: ['手动发送失败', 'red'],
-  pending: ['待处理', 'blue'], batched: ['已组批', 'blue'], sent: ['所属批次已确认', 'green'],
-  skipped: ['已筛除', 'neutral'], analyzing: ['分析中', 'blue'], analysis_failed: ['分析失败', 'red'],
-  ready: ['待发送', 'blue'], sending: ['发送中', 'blue'], send_failed: ['发送失败', 'red'],
-  unknown: ['待核验', 'amber'], canceled: ['已取消', 'neutral'], succeeded: ['成功', 'green'],
-  failed: ['失败', 'red'], started: ['进行中', 'blue'], reconciled_sent: ['人工确认送达', 'green'],
-  reconciled_not_sent: ['人工确认未送达', 'amber'],
-};
 const periodNames: Record<string, string> = { weekly: '周报', monthly: '月报', quarterly: '季报', yearly: '年报' };
 const reasonNames: Record<string, string> = {
   invalid_legacy_record: '旧记录缺少可用字段', outside_news_age: '超出新闻时效',
@@ -80,52 +71,7 @@ const issueNames: Record<string, string> = {
   repacked_budget: '重新划分批次', manual_reconciliation: '人工核验',
 };
 
-function fmt(value: string | null | undefined, time = false) {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
-    ...(time ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}),
-  }).format(date);
-}
-const digits = (number: number | undefined) => number == null ? '—' : number.toLocaleString('zh-CN');
 const clock = (hour: number) => String(hour).padStart(2, '0') + ':00';
-const statusFor = (status: string) => statusNames[status] || [status || '未归类', 'neutral'];
-function external(url?: string | null) {
-  if (!url) return undefined;
-  try { const parsed = new URL(url); return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : undefined; }
-  catch { return undefined; }
-}
-
-function useData<T>(path: string | null, refresh: number) {
-  const [value, setValue] = useState<T>();
-  const [problem, setProblem] = useState('');
-  const [busy, setBusy] = useState(true);
-  const [loadedPath, setLoadedPath] = useState<string>();
-  const previousRefresh = useRef(refresh);
-  useEffect(() => {
-    const manualRefresh = previousRefresh.current !== refresh;
-    previousRefresh.current = refresh;
-    if (!path) {
-      setBusy(false);
-      return;
-    }
-    const abort = new AbortController();
-    setBusy(true);
-    setProblem('');
-    const request = manualRefresh && (path === 'summary' || path === 'sources') ? path + '?refresh=1' : path;
-    api<T>(request, { signal: abort.signal }).then(data => {
-      if (!abort.signal.aborted) { setValue(data); setLoadedPath(path); }
-    }).catch(error => {
-      if (!abort.signal.aborted) setProblem(error.message);
-    }).finally(() => {
-      if (!abort.signal.aborted) setBusy(false);
-    });
-    return () => abort.abort();
-  }, [path, refresh]);
-  return { value: loadedPath === path ? value : undefined, problem, busy, setValue };
-}
 const write = (method: string, body: object): RequestInit => ({
   method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
@@ -133,12 +79,6 @@ const write = (method: string, body: object): RequestInit => ({
 function Badge({ status }: { status: string }) {
   const [name, color] = statusFor(status);
   return <span className={'badge ' + color}><i />{name}</span>;
-}
-function Empty({ icon: Icon = Inbox, title, text, action }: { icon?: LucideIcon; title: string; text?: string; action?: React.ReactNode }) {
-  return <div className="empty"><div className="empty-icon"><Icon size={22} /></div><strong>{title}</strong>{text && <p>{text}</p>}{action}</div>;
-}
-function Failure({ message, retry }: { message: string; retry: () => void }) {
-  return <div className="failure" role="alert"><CircleAlert size={18} /><span>{message}</span><button className="text-button" onClick={retry}>重试</button></div>;
 }
 function NewsRows({ items, open, selected, toggle }: { items: Article[]; open: (row: Article) => void; selected?: Map<number, Article>; toggle?: (row: Article) => void }) {
   return <ul className="news-rows">{items.map(row => <li key={row.id}>
@@ -224,127 +164,6 @@ function Overview({ summary, version, onAccess, busy, open, go, create }: { summ
   </>;
 }
 
-function PageTitle({ title, detail, actions }: { title: string; detail: string; actions?: React.ReactNode }) {
-  return <header className="page-title"><div><h1>{title}</h1><p>{detail}</p></div>{actions}</header>;
-}
-const isArchived = (article: Article) => article.skip_reason?.startsWith('operator_archived:');
-const canEditNews = (article: Article) => !isArchived(article) && ['pending','skipped'].includes(article.processing_state);
-
-function NewsLibrary({ research, query, setQuery, source, setSource, selected, toggle, open, create, addNews, publish, version, retry }: {
-  research: () => void; query: string; setQuery: (value: string) => void; source: string; setSource: (value: string) => void;
-  selected: Map<number, Article>; toggle: (row: Article) => void;
-  open: (row: Article) => void; create: () => void; addNews: () => void; publish: () => void; version: number; retry: () => void;
-}) {
-  const [large,setLarge] = useState(()=>{
-    try { return localStorage.getItem('reader-large')==='1'; } catch { return false; }
-  });
-  const [unread,setUnread] = useState(false);
-  const [favorites,setFavorites] = useState(false);
-  const [active,setActive] = useState<number>();
-  const [changes,setChanges] = useState(0);
-  const [saving,setSaving] = useState(false);
-  const [error,setError] = useState('');
-  const cleanQuery = query.trim();
-  const [{ query: effectiveQuery, page }, setSearchPage] = useState({ query: cleanQuery, page: 1 });
-  const [state, setState] = useState('all');
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearchPage(current => current.query === cleanQuery ? current : { query: cleanQuery, page: 1 });
-    }, 260);
-    return () => clearTimeout(timer);
-  }, [cleanQuery]);
-  const setPage = (page: number) => setSearchPage({ query: effectiveQuery, page });
-  const search = new URLSearchParams({ q: effectiveQuery, state, source, favorites:String(favorites), unread:String(unread), page: String(page) });
-  const { value, setValue, busy: loading, problem } = useData<NewsPage>('news?' + search, version + changes);
-  const busy = loading || effectiveQuery !== cleanQuery;
-  const sources = useData<Pick<Source, 'name'>[]>('sources?include_counts=false', version);
-  const rows = effectiveQuery === cleanQuery ? value?.items || [] : [];
-  const index = rows.findIndex(row=>row.id===active);
-  const current = rows[index];
-  async function mark(ids:number[],field:'favorite'|'seen',next:boolean) {
-    setSaving(true);
-    setError('');
-    try {
-      await api('reading',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ids,field,value:next})});
-      if((favorites && field==='favorite' && !next) || (unread && field==='seen')) setChanges(n=>n+1);
-      else setValue(old=>old && {...old, items:old.items.map(r=>ids.includes(r.id)?{...r,[field]:next}:r)});
-    } catch(e) { setError((e as Error).message); }
-    finally { setSaving(false); }
-  }
-  function read(row:Article) {
-    setActive(row.id);
-    if(!unread && !row.seen) void mark([row.id],'seen',true);
-  }
-  useEffect(()=>{
-    if(!busy && !problem && page>1 && value && !rows.length) setPage(Math.max(1,Math.ceil(value.total/value.size)));
-  },[busy,problem,page,value]);
-  const totalPages = Math.max(1, Math.ceil((value?.total || 0) / (value?.size || 12)));
-  return <>
-    <PageTitle title="新闻库" detail="筛选新闻、查看原文，把选中的稿件整理成简报。"
-      actions={<div className="editorial-actions"><button className="button secondary" onClick={addNews}><Plus size={16} />录入新闻</button>
-        <button className="button secondary" onClick={create}>建草稿</button>
-        <button className="button primary" onClick={publish}><Send size={16} />到发布台{selected.size > 0 && ' · ' + selected.size}</button></div>} />
-    {problem && <Failure message={problem} retry={retry} />}
-    <section className="card listing">
-      <div className="filters">
-        <label className="filter-search"><Search size={17} /><input aria-label="筛选新闻" placeholder="搜索标题或摘要" maxLength={150} value={query} onChange={e => setQuery(e.target.value)} /></label>
-        <label className="select-control"><ListFilter size={16} /><select aria-label="新闻状态" value={state} onChange={e => { setState(e.target.value); setPage(1); }}><option value="all">全部状态</option><option value="fresh_pending">新鲜待处理</option><option value="expired">已过期</option>{['pending','batched','sent','skipped'].map(s => <option key={s} value={s}>{statusFor(s)[0]}</option>)}<option value="archived">回收站</option></select><ChevronDown size={14} /></label>
-        <label className="select-control"><Rss size={15} /><select aria-label="新闻来源" value={source} onChange={e => { setSource(e.target.value); setPage(1); }}><option value="">全部来源</option>
-          {source && !sources.value?.some(item => item.name === source) && <option>{source}</option>}
-          {sources.value?.map(s => <option key={s.name}>{s.name}</option>)}</select><ChevronDown size={14} /></label>
-        <span className="filter-total">{busy ? '读取中…' : '共 ' + digits(value?.total) + ' 条'}</span>
-      </div>
-      <div className="reader-tools">
-        <button className="button secondary" aria-pressed={favorites} onClick={()=>{setFavorites(!favorites);setPage(1)}}>{favorites?'★ 仅看收藏':'☆ 仅看收藏'}</button>
-        <button className="button secondary" aria-pressed={unread} data-filter="unread" disabled={saving}
-          onClick={()=>{setUnread(!unread);setPage(1)}}>仅看未读</button>
-        <button className="button secondary" disabled={saving||busy||!!problem||!rows.some(r=>!r.seen)} onClick={()=>mark(rows.map(r=>r.id),'seen',true)}>本页标为已读</button>
-        <button className="button secondary" disabled={!selected.size} onClick={research}>带选稿去选题 · {selected.size}</button>
-        {unread && <small>预览保留未读，点击「标为已读」后移出列表。</small>}
-        {error && <span role="alert">{error}</span>}
-      </div>
-      {problem ? null : rows.length ? <div className="reader-grid">
-        <ul className="news-rows" aria-label="新闻阅读列表">{rows.map(row=><li key={row.id} className={row.id===active?'reading-now':''}>
-          <input type="checkbox" aria-label={'选择 '+row.title} checked={selected.has(row.id)}
-            disabled={!selected.has(row.id)&&!canEditNews(row)} onChange={()=>toggle(row)}/>
-          <button className="news-open" aria-current={row.id===active} aria-disabled={saving||busy} onClick={()=>{if(!saving&&!busy) read(row)}}
-            onKeyDown={e=>{
-              if(saving||busy) return;
-              if(e.key!=='ArrowDown'&&e.key!=='ArrowUp') return;
-              e.preventDefault();
-              const li=e.currentTarget.closest('li');
-              const next=e.key==='ArrowDown'?li?.nextElementSibling:li?.previousElementSibling;
-              const button=next?.querySelector<HTMLButtonElement>('.news-open');
-              button?.focus(); button?.click();
-            }}>
-            <span className="news-title" data-unread={!row.seen}>{row.title}</span>
-            <span className="news-meta">{row.seen?'已读':'未读'} · {row.source} · {fmt(row.published_at||row.created_at,true)} · {statusFor(row.processing_state)[0]}</span>
-          </button>
-          <button className="icon-button" aria-label={'收藏 '+row.title} aria-pressed={!!row.favorite} disabled={saving||busy}
-            onClick={()=>mark([row.id],'favorite',!row.favorite)}>{row.favorite?'★':'☆'}</button>
-        </li>)}</ul>
-        <article key={active} className="reader-preview" data-large={large}>{current ? <>
-          <div className="reader-tools">
-            <button className="button secondary" aria-pressed={large} onClick={()=>{
-              setLarge(!large);
-              try { localStorage.setItem('reader-large',large?'0':'1'); } catch { /* session only */ }
-            }}>大字阅读</button>
-            <button className="button secondary" onClick={()=>open(current)}>详情与同事件</button>
-            <button className="button secondary" disabled={saving||busy} onClick={()=>mark([current.id],'seen',!current.seen)}>{current.seen?'标为未读':'标为已读'}</button>
-          </div>
-          <h3>{current.title}</h3>
-          <p>{current.source} · {fmt(current.published_at||current.created_at,true)}</p>
-          <ArticleContent key={current.id} id={current.id} summary={current.summary}/>
-          {external(current.url)&&<a className="button secondary" href={external(current.url)} target="_blank" rel="noreferrer">查看原文</a>}
-        </>:<><Newspaper size={42} aria-hidden="true"/><Empty title="选择新闻开始阅读" text="聚焦标题后可用上下方向键切换。"/></>}</article>
-      </div>
-        : <Empty title={busy ? '正在读取新闻' : '没有符合条件的新闻'} text={busy ? undefined : '可以更换关键词或清除筛选条件。'}
-          action={(unread || favorites || query || state !== 'all' || source) ? <button className="button secondary" onClick={() => { setUnread(false); setFavorites(false); setQuery(''); setState('all'); setSource(''); setPage(1); }}>清除筛选</button> : undefined} />}
-      <footer className="pages"><span>{selected.size ? '已选 ' + selected.size + ' 条' : '每页 12 条'}</span><div><button className="icon-button" aria-label="上一页" disabled={page <= 1 || busy} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /></button><span>{page} / {totalPages}</span><button className="icon-button" aria-label="下一页" disabled={page >= totalPages || busy} onClick={() => setPage(page + 1)}><ChevronRight size={17} /></button></div></footer>
-    </section>
-  </>;
-}
 function RecordTable({ children, headers }: { children: React.ReactNode; headers: string[] }) {
   return <section className="card table-wrap"><table><thead><tr>{headers.map(head => <th key={head}>{head}</th>)}</tr></thead><tbody>{children}</tbody></table></section>;
 }

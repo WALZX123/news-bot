@@ -46,6 +46,7 @@ def verify(cfg, root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mysqld", type=Path)
+    parser.add_argument("--bench-reading", action="store_true")
     parser.add_argument("--chrome", type=Path)
     args = parser.parse_args()
     exe = args.mysqld.resolve(strict=True)
@@ -78,6 +79,10 @@ def main():
                 raise TimeoutError("Temporary server unavailable")
             try:
                 verify(cfg, root)
+                if args.bench_reading:
+                    from tools.reading_benchmark import benchmark
+                    connection.cursor().execute("USE fixture")
+                    benchmark(connection)
                 if args.chrome:
                     from browser_smoke import check
                     check(cfg, root, args.chrome.resolve(strict=True))

@@ -262,6 +262,19 @@ reports:
             self.assertEqual(422, self.client.post("/editorial/automation",
                              json={"action": "full"}).status_code)
 
+    def test_draft_workspace_isolation(self):
+        from dataclasses import replace
+        row = self.client.post("/drafts", json={}).json()
+        path = f"/drafts/{row['id']}"
+        db = service.app.state.database.settings
+        with patch.object(service.app.state.database, "settings", replace(db, database="other")):
+            self.assertEqual([], self.client.get("/drafts").json())
+            self.assertEqual(404, self.client.get(path).status_code)
+            self.assertEqual(404, self.client.put(path, json=dict(title="other", body="", revision=1)).status_code)
+            self.assertEqual(404, self.client.request("DELETE", path, json=dict(revision=1)).status_code)
+            self.assertEqual(404, self.client.post(path+"/restore", json=dict(revision=1)).status_code)
+        self.assertEqual(row, self.client.get(path).json())
+
     def test_drafts_can_be_updated_archived_and_restored(self):
         created = self.client.post("/drafts", json={})
         self.assertEqual(201, created.status_code, created.text)
