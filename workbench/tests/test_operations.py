@@ -80,6 +80,17 @@ reports:
         stack.enter_context(patch.object(service, "runtime", directory / "workbench"))
         self.client = stack.enter_context(TestClient(service.app, headers={"X-Workbench-Key": "fixture-internal"}))
 
+    def test_workspace_change_rejects_stale_reading_mark(self):
+        workspace = self.client.get("/workspace").json()["id"]
+        payload = {"ids": [1], "field": "seen", "value": True}
+        headers = {"X-News-Workspace": workspace}
+        self.assertEqual(self.client.post("/reading", json=payload, headers=headers).status_code, 200)
+        db = service.app.state.database.settings
+        from dataclasses import replace
+        with patch.object(service.app.state.database, "settings", replace(db, database="second_fixture")):
+            self.assertNotEqual(self.client.get("/workspace").json()["id"], workspace)
+            self.assertEqual(self.client.post("/reading", json=payload, headers=headers).status_code, 409)
+
     def test_research_exports_require_current_revision(self):
         import csv
         from io import BytesIO, StringIO

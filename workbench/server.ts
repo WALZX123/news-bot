@@ -26,7 +26,7 @@ const routes = [
   { url: researchExport, methods: ['GET'] },
   { url: /^\/research$/, methods: ['GET','POST'] },
   { url: /^\/research\/(events|usage)$/, methods: ['GET'] },
-  { url: /^\/(?:health|summary|news|access|sources|batches|reports|drafts|settings|automation|preview)$/, methods: ['GET'] },
+  { url: /^\/(?:workspace|health|summary|news|access|sources|batches|reports|drafts|settings|automation|preview)$/, methods: ['GET'] },
   { url: /^\/news\/[0-9]+\/related$/, methods: ['GET'] },
   { url: /^\/report-jobs$/, methods: ['GET'] },
   { url: /^\/report-jobs\/retry$/, methods: ['POST'] },
@@ -71,6 +71,11 @@ const server = createServer(async (req, res) => {
       const path = url.pathname.slice(4);
       const method = req.method || 'GET';
       if (!routes.some(route => route.url.test(path) && route.methods.includes(method))) return json(404, '接口不存在。');
+      const workspace = req.headers['x-news-workspace'];
+      if ((method !== 'GET' || workspace !== undefined) &&
+          (typeof workspace !== 'string' || !/^[a-f0-9]{64}$/.test(workspace))) {
+        return json(409, '请刷新工作台后重试。');
+      }
       let body: string | undefined;
       if (method !== 'GET') {
         if (req.headers.origin !== 'http://' + req.headers.host ||
@@ -95,7 +100,8 @@ const server = createServer(async (req, res) => {
       res.once('close', cancel);
       try {
         const upstream = await fetch('http://127.0.0.1:' + dataPort + path + url.search, {
-          method, body, headers: { 'x-workbench-key': secret, 'content-type': 'application/json' },
+          method, body, headers: { ...(typeof workspace === 'string' ? {'x-news-workspace':workspace} : {}),
+            'x-workbench-key': secret, 'content-type': 'application/json' },
           signal: AbortSignal.any([AbortSignal.timeout(path === '/editorial/send' ? 32000 : 20000), client.signal]),
         });
         const mime = researchExport.test(path) && upstream.ok ? 'application/octet-stream' : 'application/json; charset=utf-8';

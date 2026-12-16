@@ -72,6 +72,12 @@ try {
     await until(`document.querySelector('.research-bar [role=status]').textContent.includes('${kind.toUpperCase()}')`);
   }
   await checkText('.research textarea');
+  await until(`(() => {
+    const snapshot = JSON.stringify([{id:1,title:'foreign'}]);
+    localStorage.setItem('news-editorial-selection', snapshot);
+    localStorage.setItem('news-editorial-selection:'+'0'.repeat(64), snapshot);
+    return true;
+  })()`);
   await sleep(800);
   await send('Page.reload');
   await sleep(600);
@@ -80,16 +86,29 @@ try {
   console.log('System theme, overrides and saved preference OK');
   await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
   await until("(location.hash='news',true)");
+  await until("document.querySelector('.reader-grid input')?.checked===false && document.body.innerText.includes('带选稿去选题 · 0')");
+  async function search(value) {
+    const response=await send('Runtime.evaluate',{expression:`(() => {
+      const input=document.querySelector('[aria-label="筛选新闻"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      return !document.querySelector('.reader-grid input');
+    })()`,returnByValue:true});
+    if (!response.result?.value) throw Error('Old selection still available during search debounce');
+  }
+  await search('no-match');
+  await until("document.body.innerText.includes('没有符合条件的新闻')");
+  await search('');
   await until("document.querySelector('.reader-grid .news-open') && (document.querySelector('.reader-grid .news-open').click(),true)");
   await until("document.querySelector('.reader-preview')?.innerText.includes('标为未读')");
   await checkText('.reader-preview .article-summary');
   await until("document.querySelector('.reader-preview button[aria-pressed=false]') && (document.querySelector('.reader-preview button[aria-pressed=false]').click(),true)");
   await until("getComputedStyle(document.querySelector('.reader-preview .article-summary')).fontSize==='20px'");
   await until("document.querySelector('.reader-grid .icon-button:enabled') && (document.querySelector('.reader-grid .icon-button').click(),true)");
-  await until("!!document.querySelector('.reader-grid [aria-pressed=true]')");
+  await until("!!document.querySelector('.reader-grid li .icon-button[aria-pressed=true]')");
   await send('Page.reload');
   await sleep(600);
-  await until("!!document.querySelector('.reader-grid [aria-pressed=true]')");
+  await until("!!document.querySelector('.reader-grid li .icon-button[aria-pressed=true]')");
   await until("document.querySelector('.reader-tools button') && (document.querySelector('.reader-tools button').click(),true)");
   await until("document.querySelectorAll('.reader-grid li').length===1 && document.querySelector('.reader-grid .news-meta').innerText.includes('已读')");
   await until("document.querySelector('[data-filter=unread]') && (document.querySelector('[data-filter=unread]').click(),true)");

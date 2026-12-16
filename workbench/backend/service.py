@@ -93,10 +93,20 @@ async def lifespan(application: FastAPI):
 
 app = FastAPI(lifespan=lifespan, title="新闻工作台数据服务", docs_url=None, redoc_url=None, openapi_url=None)
 
-async def authorize(x_workbench_key: str = Header(default="")):
+async def authorize(x_workbench_key: str = Header(default=""),
+                    x_news_workspace: str | None = Header(default=None)):
     key = os.environ.get("NEWS_WORKBENCH_KEY", "")
     if not key or not hmac.compare_digest(x_workbench_key.encode(), key.encode()):
         raise HTTPException(403, "请通过本地工作台访问")
+
+    if x_news_workspace is not None and x_news_workspace != research_workspace():
+        raise HTTPException(409, "数据库工作区已切换，请刷新页面后重新选稿。")
+
+
+@app.get("/workspace", dependencies=[Depends(authorize)])
+async def workspace():
+    return {"id": research_workspace()}
+
 
 app.include_router(settings_router, dependencies=[Depends(authorize)])
 

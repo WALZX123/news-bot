@@ -11,6 +11,7 @@ import { AutomationPanel, SettingsPanel } from './operations';
 import { CollectControl, PublishingDesk, ReadingSummary, RelatedStories } from './editorial';
 import { ReportRetries } from './run-diagnostics';
 import { NewsEditor, SourceEditor } from './management';
+import { api, connectWorkspace, useSelection } from './workspace';
 import { ThemePicker } from './ThemePicker';
 import './styles.css';
 import { Research } from './research';
@@ -95,16 +96,11 @@ function external(url?: string | null) {
   catch { return undefined; }
 }
 
-async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch('/api/' + path, options);
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '请求未完成，请检查输入或稍后重试。');
-  return data as T;
-}
 function useData<T>(path: string | null, refresh: number) {
   const [value, setValue] = useState<T>();
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(true);
+  const [loadedPath, setLoadedPath] = useState<string>();
   const previousRefresh = useRef(refresh);
   useEffect(() => {
     const manualRefresh = previousRefresh.current !== refresh;
@@ -118,7 +114,7 @@ function useData<T>(path: string | null, refresh: number) {
     setProblem('');
     const request = manualRefresh && (path === 'summary' || path === 'sources') ? path + '?refresh=1' : path;
     api<T>(request, { signal: abort.signal }).then(data => {
-      if (!abort.signal.aborted) setValue(data);
+      if (!abort.signal.aborted) { setValue(data); setLoadedPath(path); }
     }).catch(error => {
       if (!abort.signal.aborted) setProblem(error.message);
     }).finally(() => {
@@ -126,7 +122,7 @@ function useData<T>(path: string | null, refresh: number) {
     });
     return () => abort.abort();
   }, [path, refresh]);
-  return { value, problem, busy, setValue };
+  return { value: loadedPath === path ? value : undefined, problem, busy, setValue };
 }
 const write = (method: string, body: object): RequestInit => ({
   method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -260,7 +256,7 @@ function NewsLibrary({ research, query, setQuery, source, setSource, selected, t
   const { value, setValue, busy: loading, problem } = useData<NewsPage>('news?' + search, version + changes);
   const busy = loading || effectiveQuery !== cleanQuery;
   const sources = useData<Pick<Source, 'name'>[]>('sources?include_counts=false', version);
-  const rows = value?.items || [];
+  const rows = effectiveQuery === cleanQuery ? value?.items || [] : [];
   const index = rows.findIndex(row=>row.id===active);
   const current = rows[index];
   async function mark(ids:number[],field:'favorite'|'seen',next:boolean) {
@@ -614,12 +610,7 @@ function App() {
   useEffect(()=>{ if(page==='research') setResearchOpened(true); },[page]);
   const [topSearch, setTopSearch] = useState('');
   const [version, setVersion] = useState(0);
-  const [selected, setSelected] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('news-editorial-selection') || '[]') as Article[];
-      return new Map(saved.slice(0, 20).map(row => [row.id, row]));
-    } catch { return new Map<number, Article>(); }
-  });
+  const [selected, setSelected] = useSelection<Article>();
   const [panel, setPanel] = useState<null | { type:'article'; value: Article } | { type:'news-edit'; value?: Article } | { type:'draft'; value: Draft } | { type:'batch'; value: BatchDetail } | { type:'report'; value: ReportDetail }>(null);
   const [message, setMessage] = useState('');
   const [working, setWorking] = useState(false);
@@ -660,9 +651,6 @@ function App() {
     setNewsSource(source);
     go('news');
   }
-  useEffect(() => {
-    try { localStorage.setItem('news-editorial-selection', JSON.stringify([...selected.values()])); } catch { /* optional browser storage */ }
-  }, [selected]);
   function toggle(row: Article) {
     if (!selected.has(row.id) && !canEditNews(row)) {
       setMessage('这篇新闻已组批或投递，可在推送批次中查看。');
@@ -835,4 +823,9 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
+const root = createRoot(document.getElementById('root')!);
+function startWorkbench() {
+  connectWorkspace().then(() => root.render(<React.StrictMode><App /></React.StrictMode>))
+    .catch(() => root.render(<Failure message="无法确认数据库工作区，请检查服务后重试。" retry={startWorkbench} />));
+}
+startWorkbench();

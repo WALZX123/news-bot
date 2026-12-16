@@ -1,3 +1,4 @@
+import { workspaceFetch } from './workspace';
 import { useEffect, useState } from 'react';
 
 type Story = {id:number; revision:string; title:string; summary:string; source:string; url:string|null; published_at:string|null; created_at:string};
@@ -88,7 +89,7 @@ export function Research({request,selected,version}:{request:Request;selected:St
     if(!topic.id || dirty) return;
     setBusy(true);
     try {
-      const response = await fetch('/api/research/'+topic.id+'/export/'+kind+'?version='+topic.revision);
+      const response = await workspaceFetch('/api/research/'+topic.id+'/export/'+kind+'?version='+topic.revision);
       if(!response.ok) throw new Error(response.status===409?'版本有变化，请刷新后重新选择。':'导出失败，请稍后重试。');
       const link = document.createElement('a');
       link.href = URL.createObjectURL(await response.blob());
