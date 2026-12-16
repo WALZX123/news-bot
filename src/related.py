@@ -210,3 +210,46 @@ def event_groups(rows):
         else:
             groups.append((stamp, title, identity, key, [row]))
     return [items for _, _, _, _, items in groups]
+
+
+def _digest_key(row):
+    """Allow presentation variants only. Preserve signs, units and event qualifiers."""
+    title = title_key(row.get("title", "")).rstrip("。!.")
+    if len(title) < 10 or _RECURRING.search(title) or _REVIEW.search(title):
+        return None
+    title = re.sub(r"正式(?=发布|推出|亮相)", "", title)
+    excerpt = row.get("summary") or ""
+    if not excerpt.strip():
+        return None
+    figures = tuple(re.findall(r"[+−-]?\d+(?:\.\d+)?[%万亿元]?", excerpt))
+    qualifiers = tuple(re.findall(r"辟谣|澄清|否认|更正|修正|延期|撤回|取消|尚未|不实|并非", excerpt))
+    return title, figures, qualifiers
+
+
+def digest_stories(items, evidence):
+    """Merge only cross-publisher single-source matches within one ranked digest."""
+    result, anchors = [], []
+    for item in sorted(items, key=lambda story: story.get("rank", 9)):
+        ids = item.get("evidence_ids", [])
+        row = evidence.get(ids[0]) if len(ids) == 1 else None
+        if not row or not row.get("source") or not row.get("url") or not row.get("published_at"):
+            result.append(item)
+            continue
+        key = _digest_key(row)
+        stamp = article_time(dict(row, created_at=None))
+        if not key or not stamp:
+            result.append(item)
+            continue
+        for previous, times, publishers, story in anchors:
+            if (previous == key and row["source"] not in publishers
+                    and all(abs(stamp - time) <= EVENT_WINDOW for time in times)):
+                story["urls"].append(row["url"])
+                story["evidence_ids"].append(row["id"])
+                publishers.add(row["source"])
+                times.append(stamp)
+                break
+        else:
+            story = dict(item, urls=[row["url"]], evidence_ids=list(ids))
+            result.append(story)
+            anchors.append((key, [stamp], {row["source"]}, story))
+    return result

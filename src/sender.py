@@ -10,6 +10,7 @@ import re
 import requests
 
 from .config import DingTalkConfig
+from .related import digest_stories
 from .url_safety import normalize_http_url, UnsafeURLError
 
 logger = logging.getLogger("news_bot.sender")
@@ -97,6 +98,8 @@ def _format_markdown(analysis: dict, news_count: int) -> str:
         item for group in (analysis.get("categories") or {}).values() for item in group
     ] or analysis.get("deep_reads", [])
     evidence = {row["id"]: row for row in analysis.get("_evidence", [])}
+    if not manual and analysis.get("top8"):
+        items = digest_stories(items, evidence)
     seen = set()
     count = 0
     for item in items:
@@ -112,6 +115,8 @@ def _format_markdown(analysis: dict, news_count: int) -> str:
         count += 1
         title = _short(item.get("title"), 36)
         references = " ".join(f"[原文]({url})" for url in fresh)
+        if len(fresh) > 1:
+            references = f"{len(fresh)} 篇报道 " + references
         parts.append(f"**{count}. {title}** {references}".rstrip())
         parts[-1] += "  \n" + _story_summary(item, evidence)
     parts.append(f"手动选稿 {news_count} 条 | 可能含 AI 摘要 | 仅供学习交流" if manual else
