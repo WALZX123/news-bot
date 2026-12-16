@@ -339,15 +339,18 @@ reports:
         class Cursor:
             async def execute(self, statement, params):
                 with closing(sqlite3.connect(":memory:")) as database:
+                    database.create_function("CHAR_LENGTH", 1, lambda text: len(text) if text is not None else None)
                     database.row_factory = sqlite3.Row
                     database.executescript("""
-                        CREATE TABLE news_items(source, created_at, processing_state, skip_reason);
-                        INSERT INTO news_items VALUES
-                        ('已有采集', datetime('now', '-8 days'), 'sent', ''),
-                        ('已有采集', datetime('now', '-2 days'), 'sent', ''),
-                        ('已有采集', datetime('now', '-1 day'), 'pending', NULL),
-                        ('已有采集', datetime('now', '-1 day'), 'skipped', 'operator_archived:pending:');
+                        CREATE TABLE news_items(source, created_at, processing_state, skip_reason, summary);
                     """)
+                    database.execute("""
+                        INSERT INTO news_items VALUES
+                        ('已有采集', datetime('now', '-8 days'), 'sent', '', NULL),
+                        ('已有采集', datetime('now', '-2 days'), 'sent', '', '摘录'),
+                        ('已有采集', datetime('now', '-1 day'), 'pending', NULL, ?),
+                        ('已有采集', datetime('now', '-1 day'), 'skipped', 'operator_archived:pending:', '');
+                    """, ("中" * 500,))
                     values = tuple(value.isoformat(" ") if isinstance(value, datetime) else value for value in params)
                     self.rows = [dict(row) for row in database.execute(statement.replace("%s", "?"), values)]
 
@@ -363,6 +366,8 @@ reports:
             response = self.client.get("/sources")
             self.assertEqual(200, response.status_code, response.text)
             first, new = response.json()
+        self.assertEqual((1, 1, False), (first["missing"], first["at_limit"], first["local_body"]))
+        self.assertEqual((0, 0), (new["missing"], new["at_limit"]))
         self.assertEqual((3, 2, 1, 3, 1), (first["count"], first["recent_count"],
                          first["recent_sent"], first["successes"], first["failures"]))
         self.assertEqual((0, 0, None), (new["recent_count"], new["recent_sent"], new["successes"]))

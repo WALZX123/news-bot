@@ -50,19 +50,6 @@ def _markdown_url(value):
         return ""
 
 
-def _original_link(item):
-    url = _markdown_url(item.get("url", ""))
-    return f"[原文]({url})" if url else ""
-
-
-def _original_links(item):
-    return " ".join(filter(None, (_original_link({"url": url}) for url in item.get("urls") or [item.get("url", "")])))
-
-
-def _reference_links(references, index):
-    return _original_links({"urls": references[index]}) if index < len(references) else ""
-
-
 def _visible_urls(markdown):
     return set(re.findall(r"\[原文\]\((https?://[^\r\n)]+)\)", markdown))
 
@@ -72,113 +59,46 @@ def visible_article_ids(payload, articles):
     return [article["id"] for article in articles if _markdown_url(article["url"]) in urls]
 
 
-SEP = "\n  \n"  # DingTalk-compatible section separator (two trailing spaces + newline)
+def _short(value, limit):
+    text = " ".join((value or "").split())
+    if len(text) > limit:
+        text = text[:limit - 1].rstrip() + "…"
+    return _safe_text(text)
 
 
 def _format_markdown(analysis: dict, news_count: int) -> str:
-    parts = []
-
-    # 标题
-    parts.append("# 每日新闻深度简报\n")
-    headline = analysis.get("headline", "")
+    """Compact delivery only. Keep the original analysis for local review."""
+    manual = analysis.get("_publication_mode") == "manual"
+    parts = ["# 新闻速览"]
+    headline = _short(analysis.get("headline") or analysis.get("one_liner"), 36)
     if headline:
-        parts.append(f"> {_safe_text(headline)}")
-        parts.append(SEP)
-
-    # TOP 要闻
-    top8 = analysis.get("top8", analysis.get("top5", []))
-    if top8:
-        parts.append("## 今日要闻 TOP {}\n".format(len(top8)))
-        importance_map = {"极高": "极重要", "高": "重要", "中": ""}
-        for item in top8:
-            rank = item.get("rank", "")
-            title = item.get("title", "")
-            summary = item.get("summary", "")
-            source = item.get("source", "")
-            importance = item.get("importance", "")
-            tag = f"【{importance_map[importance]}】" if importance in importance_map and importance_map[importance] else ""
-            prefix = f"{rank}. {tag}" if rank else f"- {tag}"
-            parts.append(f"**{prefix} {_safe_text(title)}** {_original_links(item)}")
-            if summary:
-                parts.append(f"> {_safe_text(summary)}")
-            if source:
-                parts.append(f"> 来源：{_safe_text(source)}")
-            parts.append("")
-        parts.append(SEP)
-
-    # 分类汇总
-    categories = analysis.get("categories", {})
-    if categories:
-        parts.append("## 分类速览\n")
-        for cat_name, cat_items in categories.items():
-            if not cat_items:
-                continue
-            parts.append(f"### {_safe_text(cat_name)}（{len(cat_items)}条）")
-            for item in cat_items:
-                title = item.get("title", "")
-                brief = item.get("brief", "") or item.get("summary", "") or ""
-                parts.append(f"- **{_safe_text(title)}**：{_safe_text(brief)} {_original_links(item)}")
-            parts.append("")
-        parts.append(SEP)
-
-    # 趋势洞察
-    trends = analysis.get("trends", [])
-    if trends:
-        parts.append("## 趋势与洞察（AI 研判）\n")
-        references = analysis.get("trend_sources", [])
-        for i, t in enumerate(trends, 1):
-            parts.append(f"{i}. {_safe_text(t)} {_reference_links(references, i - 1)}".rstrip())
-            parts.append("")
-        parts.append(SEP)
-
-    # 数据亮点
-    data_highlights = analysis.get("data_highlights", [])
-    if data_highlights:
-        parts.append("## 关键数据\n")
-        references = analysis.get("data_highlight_sources", [])
-        for index, d in enumerate(data_highlights):
-            parts.append(f"- {_safe_text(d)} {_reference_links(references, index)}".rstrip())
-        parts.append(SEP)
-
-    # 深度推荐
-    deep_reads = analysis.get("deep_reads", [])
-    if deep_reads:
-        parts.append("## 值得深读\n")
-        for item in deep_reads:
-            title = item.get("title", "")
-            reason = item.get("reason", "")
-            source = item.get("source", "")
-            parts.append(f"- **{_safe_text(title)}** {_original_links(item)}")
-            if reason:
-                parts.append(f"  > 推荐：{_safe_text(reason)}")
-            if source:
-                parts.append(f"  > 来源：{_safe_text(source)}")
-        parts.append(SEP)
-
-    # 情感基调
-    sentiment = analysis.get("sentiment", "")
-    if sentiment:
-        parts.append("## 今日情绪基调（AI 研判）\n")
-        parts.append(f"> {_safe_text(sentiment)}")
-        parts.append(SEP)
-
-    # 争议话题
-    controversies = analysis.get("controversies", [])
-    if controversies:
-        parts.append("## 舆论争议\n")
-        references = analysis.get("controversy_sources", [])
-        for index, c in enumerate(controversies):
-            parts.append(f"- {_safe_text(c)} {_reference_links(references, index)}".rstrip())
-        parts.append(SEP)
-
-    # 尾部
-    one_liner = analysis.get("one_liner", "")
-    if one_liner and not headline:
-        parts.append(f"> {_safe_text(one_liner)}")
-        parts.append("")
-    parts.append(f"共分析 {news_count} 条新闻 | 由 AI 生成 | 仅供学习交流")
-
-    return "\n".join(parts)
+        parts.append(f"> {headline}")
+    items = analysis.get("top8") or analysis.get("top5") or [
+        item for group in (analysis.get("categories") or {}).values() for item in group
+    ] or analysis.get("deep_reads", [])
+    seen = set()
+    count = 0
+    for item in items:
+        urls = item.get("urls") or [item.get("url", "")]
+        links = list(dict.fromkeys(filter(None, map(_markdown_url, urls))))
+        fresh = [url for url in links if url not in seen]
+        if links and not fresh:
+            continue
+        if not manual and count >= 8:
+            parts.append("> 消息过长，已省略其余条目。")
+            break
+        seen.update(fresh)
+        count += 1
+        title = _short(item.get("title"), 36)
+        references = " ".join(f"[原文]({url})" for url in fresh)
+        parts.append(f"**{count}. {title}** {references}".rstrip())
+        if count <= 3:
+            brief = _short(item.get("summary") or item.get("brief"), 48)
+            if brief and brief != title:
+                parts[-1] += "  \n" + brief
+    parts.append(f"手动选稿 {news_count} 条 | 可能含 AI 摘要 | 仅供学习交流" if manual else
+                 f"共分析 {news_count} 条新闻 | 由 AI 生成 | 仅供学习交流")
+    return "\n\n".join(parts)
 
 
 def _smart_truncate(markdown_text: str, max_chars: int = 20000, *, max_bytes=None) -> str:
@@ -186,7 +106,7 @@ def _smart_truncate(markdown_text: str, max_chars: int = 20000, *, max_bytes=Non
     limit = min(max_bytes if max_bytes is not None else DINGTALK_MAX_BYTES, max_chars)
     if len(markdown_text) <= max_chars and len(markdown_text.encode("utf-8")) <= limit:
         return markdown_text
-    match = re.search(r"(共分析 [^\n]*由 AI 生成[^\n]*)\s*$", markdown_text)
+    match = re.search(r"((?:共分析|手动选稿) [^\n]*仅供学习交流)\s*$", markdown_text)
     footer = match.group(1) if match else "由 AI 生成 | 仅供学习交流"
     suffix = "\n\n> 消息过长，部分内容已省略；完整简报保存在本地。\n\n" + footer
     reserve = len(suffix.encode("utf-8"))

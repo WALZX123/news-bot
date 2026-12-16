@@ -544,9 +544,29 @@ class ModelBoundaryTests(unittest.TestCase):
         self.assertEqual(result['controversy_sources'], [['https://example.org/one']])
         self.assertEqual(1, result['_omitted_observations'])
         from src.sender import delivery_payload
-        self.assertIn('given trend [原文](https://example.org/one)', delivery_payload(result, 1)['markdown'])
-        self.assertIn('given issue [原文](https://example.org/one)', delivery_payload(result, 1)['markdown'])
-        self.assertNotIn('unverified trend', delivery_payload(result, 1)['markdown'])
+        self.assertEqual(['given trend'], result['trends'])
+        self.assertEqual(['given issue'], result['controversies'])
+        message = delivery_payload(result, 1)['markdown']
+        self.assertEqual(1, message.count('[原文](https://example.org/one)'))
+        self.assertNotIn('given trend', message)
+        self.assertNotIn('given issue', message)
+        self.assertNotIn('unverified trend', message)
+
+    def test_compact_digest_keeps_links_and_bounds_visible_text(self):
+        from src.sender import delivery_payload
+        items = [dict(title='标题' * 100, summary='短讯' * 100,
+                      url=f'https://example.org/{i}') for i in range(8)]
+        analysis = dict(top8=items, categories={'重复': items}, sentiment='不推送',
+                        headline='今日\n要闻', content='正文' * 30000)
+        payload = delivery_payload(analysis, 8)
+        self.assertEqual(8, payload['visible_links'])
+        text = payload['markdown']
+        self.assertIn('今日 要闻', text)
+        self.assertEqual(3, text.count('短讯' * 23))
+        self.assertLess(len(text), 900)
+        self.assertNotIn('正文', text)
+        self.assertNotIn('不推送', text)
+        self.assertEqual(200, len(items[0]['summary']))
 
     def test_report_receives_dates_timezone_coverage_and_program_owned_title(self):
         from src.analyzer import generate_report

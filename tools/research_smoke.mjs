@@ -116,6 +116,7 @@ try {
   await until("document.body.innerText.includes('没有符合条件的新闻')");
   console.log('Reading state, favorite and unread filters OK');
   await until("(location.hash='sources',true)");
+  await until("document.querySelector('[aria-label=摘录质量]')?.innerText.includes('可能截断') && document.body.innerText.includes('已开启长文保存')");
   await until("document.querySelector('[aria-label=健康统计周期]') && document.body.innerText.includes('wire')");
   await until("(location.hash='home',true)");
   await until("document.querySelector('.hero') && document.querySelector('.gate-stats button:nth-child(3)') && (document.querySelector('.gate-stats button:nth-child(3)').click(),true)");

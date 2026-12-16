@@ -12,6 +12,7 @@ import { CollectControl, PublishingDesk, ReadingSummary, RelatedStories } from '
 import { ReportRetries } from './run-diagnostics';
 import { NewsEditor, SourceEditor } from './management';
 import { api, connectWorkspace, useSelection } from './workspace';
+import { ContentQuality, type QualityRow } from './ContentQuality';
 import { ArticleContent } from './ArticleContent';
 import { ThemePicker } from './ThemePicker';
 import './styles.css';
@@ -27,7 +28,7 @@ type Summary = {
   configuration: { interval: number; start: number; end: number; interest: string };
 };
 type PeriodStats = { attempts:number; ok:number; ms:number; empty:number; returned:number };
-type Source = { periods:Record<string,PeriodStats>; last_ok:string|null; name: string; url: string | null; count: number; latest: string | null; checked: string | null; error: string | null;
+type Source = QualityRow & { periods:Record<string,PeriodStats>; last_ok:string|null; name: string; url: string | null; count: number; latest: string | null; checked: string | null; error: string | null;
   entries: number | null; returned: number | null; successes: number | null; failures: number | null; recent_count: number; recent_sent: number };
 type Batch = { id: string; status: string; news_count: number; error_code: string; created_at: string; updated_at: string; attempts: number; failures: number };
 type Preview = { status?: string; markdown?: string; visible_links?: number; analyzed?: number; truncated?: boolean; recorded?: boolean; message?: string };
@@ -415,6 +416,7 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
         <option value="1">今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option>
       </select><ChevronDown size={14}/></label>
     </section>
+    <ContentQuality rows={rows} />
     <div className="card filters">
       <label className="filter-search"><Search size={17} /><input aria-label="搜索订阅源" placeholder="搜索来源名或域名" value={search} maxLength={150} onChange={event => setSearch(event.target.value)} /></label>
       <label className="select-control"><ListFilter size={16} /><select aria-label="订阅源状态" value={status} onChange={event => setStatus(event.target.value)}>
@@ -425,7 +427,7 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
       </select><ChevronDown size={14} /></label>
       <span className="filter-total">{digits(filtered.length)} / {digits(rows.length)} 路</span>
     </div>
-    {filtered.length ? <RecordTable headers={['来源','最近采集','本期 / 累计成功率','近 7 天入库','最近入库','操作']}>
+    {filtered.length ? <RecordTable headers={['来源','摘录与保存','最近采集','本期 / 累计成功率','近 7 天入库','最近入库','操作']}>
       {filtered.map(row => {
         const reliability = sourceReliability(row);
         const sample = stats(row);
@@ -433,6 +435,8 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
           <td><div className="source-name"><span className="stat-icon amber"><Rss size={16} /></span>
             <div><button className="record-link" onClick={() => browse(row.name)} title={'查看 ' + row.name + ' 的新闻'}>{row.name}</button>
               <small>{row.url ? new URL(row.url).hostname : '暂无链接'}</small></div></div></td>
+          <td>{row.local_body ? '已开启长文保存' : '仅摘录'}
+            <div className="operation-note">缺失 {row.missing} · 可能截断 {row.at_limit}</div></td>
           <td><span className={'badge ' + (held(row) ? 'neutral' : row.error ? 'red' : row.checked ? 'green' : 'neutral')} title={row.error || undefined}><i />
             {row.error ? issueNames[row.error] || '采集异常' : !row.checked ? '暂无抓取记录' : row.returned === 0 ? '源可用 · 无合格条目' : '最近抓取成功'}</span>
             {row.checked && <div className="operation-note">{fmt(row.checked, true)} · 合格 {digits(row.returned ?? 0)}</div>}</td>
@@ -545,7 +549,7 @@ function PreviewPanel() {
   return <section className="card operations-section">
     <div className="operations-heading"><h2>推送预览</h2><button className="button secondary" onClick={prepare}
       disabled={starting || preview.value?.status === 'running'}>生成预览</button></div>
-    <p className="operation-note">使用新闻库里符合当前规则的待处理新闻，按正式钉钉格式生成预览。</p>
+    <p className="operation-note">自动速览最多 8 条，前 3 条可附短摘要，其余保留标题和原文链接。</p>
     {(error || preview.problem) && <p className="operation-alert error" role="alert">{error || preview.problem}</p>}
     {preview.value?.status === 'running' && <p role="status">模型正在整理新闻…</p>}
     {preview.value?.message && <p role="status">{preview.value.message}</p>}

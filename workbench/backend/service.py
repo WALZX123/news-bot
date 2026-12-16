@@ -433,6 +433,8 @@ async def source_counts():
     since = (datetime.now(timezone.utc) - timedelta(days=7)).replace(tzinfo=None)
     async with news_db() as cursor:
         await cursor.execute("""SELECT source, COUNT(*) AS count, MAX(created_at) AS latest,
+            COUNT(CASE WHEN COALESCE(CHAR_LENGTH(summary), 0) = 0 THEN 1 END) AS missing,
+            COUNT(CASE WHEN CHAR_LENGTH(summary) = 500 THEN 1 END) AS at_limit,
             COUNT(CASE WHEN created_at >= %s THEN 1 END) AS recent_count,
             COUNT(CASE WHEN created_at >= %s AND processing_state = 'sent' THEN 1 END) AS recent_sent
             FROM news_items WHERE COALESCE(skip_reason,'') NOT LIKE %s GROUP BY source""",
@@ -457,6 +459,8 @@ async def load_sources():
         health = observed.get(source.name, {})
         results.append({
             "name": source.name, "url": safe_url(source.url),
+            "missing": news.get("missing", 0), "at_limit": news.get("at_limit", 0),
+            "local_body": source.local_body,
             "count": news.get("count", 0), "latest": iso(news.get("latest")),
             "recent_count": news.get("recent_count", 0), "recent_sent": news.get("recent_sent", 0),
             "periods": health.get("periods", {}), "last_ok": health.get("last_ok"),
