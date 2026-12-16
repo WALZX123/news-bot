@@ -549,7 +549,7 @@ function PreviewPanel() {
   return <section className="card operations-section">
     <div className="operations-heading"><h2>推送预览</h2><button className="button secondary" onClick={prepare}
       disabled={starting || preview.value?.status === 'running'}>生成预览</button></div>
-    <p className="operation-note">自动速览最多 8 条，前 3 条可附短摘要，其余保留标题和原文链接。</p>
+    <p className="operation-note">自动速览最多 8 条，每条带原文链接和最多 80 字符的摘要。材料不足时提示查看原文。</p>
     {(error || preview.problem) && <p className="operation-alert error" role="alert">{error || preview.problem}</p>}
     {preview.value?.status === 'running' && <p role="status">模型正在整理新闻…</p>}
     {preview.value?.message && <p role="status">{preview.value.message}</p>}

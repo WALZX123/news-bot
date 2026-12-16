@@ -66,6 +66,26 @@ def _short(value, limit):
     return _safe_text(text)
 
 
+def _story_summary(item, evidence):
+    """Prefer the digest summary, then the linked excerpt, without another model call."""
+    sources = [evidence[key] for key in item.get("evidence_ids", []) if key in evidence]
+    excerpts = [" ".join((row.get("summary") or "").split()) for row in sources]
+    fallback = "材料不足，请查看原文。"
+    if sources and not any(excerpts):
+        return fallback
+    title = " ".join(item.get("title", "").split())
+    for value in [item.get("summary"), item.get("brief"), *excerpts]:
+        text = " ".join((value or "").split())
+        if not text or text in {fallback, title}:
+            continue
+        if len(text) > 80:
+            end = max(text.rfind(mark, 0, 80) for mark in "。！？")
+            if end >= 0 and text[:end + 1] != title:
+                text = text[:end + 1]
+        return _short(text, 80)
+    return fallback
+
+
 def _format_markdown(analysis: dict, news_count: int) -> str:
     """Compact delivery only. Keep the original analysis for local review."""
     manual = analysis.get("_publication_mode") == "manual"
@@ -76,6 +96,7 @@ def _format_markdown(analysis: dict, news_count: int) -> str:
     items = analysis.get("top8") or analysis.get("top5") or [
         item for group in (analysis.get("categories") or {}).values() for item in group
     ] or analysis.get("deep_reads", [])
+    evidence = {row["id"]: row for row in analysis.get("_evidence", [])}
     seen = set()
     count = 0
     for item in items:
@@ -92,10 +113,7 @@ def _format_markdown(analysis: dict, news_count: int) -> str:
         title = _short(item.get("title"), 36)
         references = " ".join(f"[原文]({url})" for url in fresh)
         parts.append(f"**{count}. {title}** {references}".rstrip())
-        if count <= 3:
-            brief = _short(item.get("summary") or item.get("brief"), 48)
-            if brief and brief != title:
-                parts[-1] += "  \n" + brief
+        parts[-1] += "  \n" + _story_summary(item, evidence)
     parts.append(f"手动选稿 {news_count} 条 | 可能含 AI 摘要 | 仅供学习交流" if manual else
                  f"共分析 {news_count} 条新闻 | 由 AI 生成 | 仅供学习交流")
     return "\n\n".join(parts)

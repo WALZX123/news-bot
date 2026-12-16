@@ -562,11 +562,31 @@ class ModelBoundaryTests(unittest.TestCase):
         self.assertEqual(8, payload['visible_links'])
         text = payload['markdown']
         self.assertIn('今日 要闻', text)
-        self.assertEqual(3, text.count('短讯' * 23))
-        self.assertLess(len(text), 900)
+        self.assertEqual(8, text.count('短讯' * 39 + '短…'))
+        self.assertLess(len(text), 1300)
         self.assertNotIn('正文', text)
         self.assertNotIn('不推送', text)
         self.assertEqual(200, len(items[0]['summary']))
+
+    def test_digest_falls_back_to_matching_excerpt_and_flags_title_only(self):
+        from src.sender import delivery_payload
+        items = [dict(title=f'事项{i}', summary=f'事项{i}', evidence_ids=[f'n{i}'],
+                      url=f'https://example.org/{i}') for i in range(2)]
+        items[1]['summary'] = '无依据的数字123'
+        evidence = [dict(id='n1', summary=''), dict(id='n0', summary='计划周一启动。'+'长'*90)]
+        text = delivery_payload(dict(top8=items, _evidence=evidence), 2)['markdown']
+        self.assertIn('计划周一启动。', text)
+        self.assertNotIn('长长', text)
+        self.assertNotIn('无依据', text)
+        self.assertEqual(1, text.count('材料不足，请查看原文。'))
+
+    def test_manual_digest_includes_last_brief(self):
+        from src.sender import delivery_payload
+        docs = [dict(title=f'标题{i}', brief=f'最新进展{i}', url=f'https://example.org/{i}')
+                for i in range(20)]
+        payload = delivery_payload(dict(categories={'选稿': docs}, _publication_mode='manual'), 20)
+        self.assertEqual(20, payload['visible_links'])
+        self.assertIn('最新进展19', payload['markdown'])
 
     def test_report_receives_dates_timezone_coverage_and_program_owned_title(self):
         from src.analyzer import generate_report
