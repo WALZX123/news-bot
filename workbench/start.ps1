@@ -1,5 +1,5 @@
 ﻿param([ValidateSet('Start', 'Status', 'Stop', 'Open')][string]$Action = 'Start',
-      [ValidateSet('home','news','research','sources')][string]$Page = 'home')
+      [ValidateSet('home','news','research','sources','publish','drafts','batches','reports','automation','settings')][string]$Page = 'home')
 $ErrorActionPreference = 'Stop'
 $workbenchRoot = (Get-Item -LiteralPath $PSScriptRoot).FullName
 $newsRoot = Split-Path -Parent $workbenchRoot
