@@ -25,7 +25,9 @@ class AutomationTest(unittest.TestCase):
                 snapshot = json.loads(state.read_text(encoding="utf-8"))
                 for key in ("heartbeat_at", "attention_after"):
                     state.write_text(json.dumps({**snapshot, key: "invalid"}), encoding="utf-8")
-                    self.assertEqual("invalid_clock", scheduler_status(path)["state"])
+                    result = scheduler_status(path)
+                    self.assertEqual("invalid_clock", result["state"])
+                    self.assertEqual(result["heartbeat_at"], None if key == "heartbeat_at" else snapshot["heartbeat_at"])
                 state.write_text(json.dumps(snapshot), encoding="utf-8")
                 self.assertTrue(request_stop(path))
                 return {"status": "succeeded", "inserted": 4, "fetched": 5, "sent": 0}

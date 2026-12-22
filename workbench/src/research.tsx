@@ -1,16 +1,8 @@
+import { matchesEvidence, QueryNotice, useResearchQuery } from './researchData';
+import type { Story, Entry, Topic, Usage, Request } from './researchData';
 import { workspaceFetch } from './workspace';
 import { useEffect, useState } from 'react';
 
-type Story = {id:number; revision:string; title:string; summary:string; source:string; url:string|null; published_at:string|null; created_at:string};
-type Entry = {article:Story; origin:string; source_type:string; claim:string; quote:string; verdict:string};
-type Topic = {id?:number; revision:number; title:string; keyword:string; stage:string; notes:string; items:Entry[]};
-type Usage = {daily:number; monthly:number; today:string; rows:{day:string; operation:string; calls:number; actual:number; reserved:number}[]};
-type Request = <T>(path:string, options?:RequestInit)=>Promise<T>;
-function matchesEvidence(item:Entry, term:string) {
-  const {article,origin,source_type,claim,quote,verdict} = item;
-  return [article.title,article.source,article.summary,origin,source_type,claim,quote,verdict]
-    .some(value=>value?.toLowerCase().includes(term));
-}
 const stages = ['待观察','候选选题','调查中','资料齐备','创作中','已完成','已归档'];
 const blank = ():Topic => ({revision:0,title:'',keyword:'',stage:stages[0],notes:'',items:[]});
 const stamp = (a:Story) => a.published_at || a.created_at;
@@ -40,36 +32,25 @@ function Budget({usage:u}:{usage:Usage}) {
 }
 
 export function Research({request,selected,version}:{request:Request;selected:Story[];version:number}) {
-  const [topics,setTopics] = useState<Topic[]>([]);
+
   const [topic,setTopic] = useState<Topic>(blank);
-  const [events,setEvents] = useState<Story[][]>([]);
+
   const [query,setQuery] = useState('');
-  const [reload,setReload] = useState(0);
+
   const [term,setTerm] = useState('');
   const [message,setMessage] = useState('');
   const [dirty,setDirty] = useState(false);
   const [busy,setBusy] = useState(false);
-  const [usage,setUsage] = useState<Usage>();
-  const [loading,setLoading] = useState(false);
+
   const [evidence,setEvidence] = useState('');
+  const [editing,setEditing] = useState<number>();
+  const historyQuery = useResearchQuery<Topic[]>(request,'research',version);
+  const usageQuery = useResearchQuery<Usage>(request,'research/usage',version);
+  const eventQuery = useResearchQuery<Story[][]>(request,'research/events?q='+encodeURIComponent(term),version);
+  const topics = historyQuery.data ?? [];
+  const events = eventQuery.data ?? [];
   const [history,setHistory] = useState('');
   const [filter,setFilter] = useState('');
-  useEffect(()=>{
-    const ctl = new AbortController();
-    const options = {signal:ctl.signal};
-    const fail = (e:Error)=>{if(!ctl.signal.aborted)setMessage(e.message)};
-    request<Topic[]>('research',options).then(setTopics).catch(fail);
-    request<Usage>('research/usage',options).then(setUsage).catch(fail);
-    return ()=>ctl.abort();
-  },[version,request]);
-  useEffect(()=>{
-    const ctl = new AbortController();
-    setLoading(true); setEvents([]);
-    request<Story[][]>('research/events?q='+encodeURIComponent(term),{signal:ctl.signal})
-      .then(setEvents).catch(e=>{if(!ctl.signal.aborted)setMessage(e.message)})
-      .finally(()=>{if(!ctl.signal.aborted)setLoading(false)});
-    return ()=>ctl.abort();
-  },[term,version,request,reload]);
   useEffect(()=>{
     const warn = (e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true};
     if(dirty) window.addEventListener('beforeunload',warn);
@@ -78,8 +59,8 @@ export function Research({request,selected,version}:{request:Request;selected:St
   function change(patch:Partial<Topic>) {setDirty(true);setMessage('');setTopic({...topic,...patch})}
   function choose(next:Topic) {
     if(dirty && !confirm('放弃尚未保存的修改？')) return;
-    setEvidence('');
-    setTopic(next);setDirty(false);setMessage('');setQuery(next.keyword);setTerm(next.keyword);setReload(x=>x+1);
+    setEditing(undefined);setEvidence('');
+    setTopic(next);setDirty(false);setMessage('');setQuery(next.keyword);setTerm(next.keyword);eventQuery.retry();
   }
   function add(rows:Story[]) {
     const fresh = rows.filter(r=>!topic.items.some(i=>i.article.id===r.id));
@@ -97,49 +78,55 @@ export function Research({request,selected,version}:{request:Request;selected:St
     setBusy(true);
     try {
       const response = await workspaceFetch('/api/research/'+topic.id+'/export/'+kind+'?version='+topic.revision);
-      if(!response.ok) throw new Error(response.status===409?'版本有变化，请刷新后重新选择。':'导出失败，请稍后重试。');
+      if(!response.ok) {
+        const detail = (await response.json().catch(()=>null))?.detail;
+        throw new Error(typeof detail==='string' ? detail : '请核对版本后重试。');
+      }
       const link = document.createElement('a');
       link.href = URL.createObjectURL(await response.blob());
       link.download = 'research-'+topic.id+'-v'+topic.revision+'.'+kind;
       link.click();
       setTimeout(()=>URL.revokeObjectURL(link.href),10000);
       setMessage('已生成第 '+topic.revision+' 版 '+kind.toUpperCase());
-    } catch(e) {setMessage((e as Error).message)} finally {setBusy(false)}
+    } catch(e) {setMessage('导出失败 · '+(e as Error).message)} finally {setBusy(false)}
   }
   async function save() {
     setBusy(true);setMessage('');
     try {
       const items = topic.items.map(({article,claim,quote,verdict,origin,source_type})=>({news_id:article.id,revision:article.revision,claim,quote,verdict,origin,source_type}));
       const data = await request<Topic>('research',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...topic,items})});
-      setTopic(data);setTopics(old=>[data,...old.filter(t=>t.id!==data.id)]);setDirty(false);setMessage('已保存到本机');
-    } catch(e) {setMessage((e as Error).message)} finally {setBusy(false)}
+      setTopic(data);historyQuery.retry();setDirty(false);setMessage('已保存到本机');
+    } catch(e) {setMessage('保存失败 · '+(e as Error).message)} finally {setBusy(false)}
   }
   const needle = history.trim().toLowerCase();
   const evidenceTerm = evidence.trim().toLowerCase();
-  const visible = evidenceTerm ? topic.items.filter(item=>matchesEvidence(item,evidenceTerm)) : topic.items;
+  const visible = evidenceTerm ? topic.items.filter(item=>item.article.id===editing || matchesEvidence(item,evidenceTerm)) : topic.items;
   const found = topics.filter(t=>(!filter||t.stage===filter) && (!needle ||
     [t.title,t.keyword,t.notes].some(value=>value.toLowerCase().includes(needle)) ||
     t.items.some(item=>matchesEvidence(item,needle))));
   return <div className="research">
     <header className="page-title"><div><h1>事件与选题</h1><p>追踪报道、核对引文，整理可交接的研究资料。</p></div>
       <button className="button secondary" disabled={busy} onClick={()=>choose(blank())}>新建选题</button></header>
-    {usage && <Budget usage={usage}/>}
+    <QueryNotice label="模型用量" query={usageQuery}/>
+    {usageQuery.data && <Budget usage={usageQuery.data}/>}
     <div className="research-grid">
       <aside>
         <section className="card"><h3>我的选题 · {topics.length}</h3>
           <input placeholder="搜选题、笔记、报道、出处或引文" aria-label="查找历史选题" value={history} onChange={e=>setHistory(e.target.value)}/>
           <select aria-label="筛选阶段" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">全部阶段</option>{stages.map(s=><option key={s}>{s}</option>)}</select>
+          <QueryNotice label="历史选题" query={historyQuery}/>
           {topics.length>0 && !found.length && <p role="status">没有匹配的选题，请调整关键词或进度。</p>}
           {found.map(t=><button disabled={busy} className="topic-link" key={t.id} onClick={()=>choose(t)}>{t.title}<small>{t.stage} · {t.items.length} 篇</small></button>)}
         </section>
         <section className="card"><h3>事件中心</h3>
-          <form onSubmit={e=>{e.preventDefault();setTerm(query.trim());setReload(x=>x+1)}}><input aria-label="检索事件" maxLength={80} placeholder="搜索标题或 RSS 摘录" value={query} onChange={e=>setQuery(e.target.value)}/><button className="button secondary">检索</button></form>
+          <form onSubmit={e=>{e.preventDefault();setTerm(query.trim());eventQuery.retry()}}><input aria-label="检索事件" maxLength={80} placeholder="搜索标题或 RSS 摘录" value={query} onChange={e=>setQuery(e.target.value)}/><button className="button secondary">检索</button></form>
           <p>最近入库的 100 篇匹配稿件，按 48 小时内的链接和标题线索分组。媒体数不代表独立信源数。</p>
-          {loading?'检索中…':!events.length?'没有匹配报道':events.map(group=><details key={group[0].id}>
+          <QueryNotice label="事件检索" query={eventQuery}/>
+          {eventQuery.data && (!events.length?'没有匹配报道':events.map(group=><details key={group[0].id}>
             <summary>{group[0].title}<small>{new Set(group.map(r=>r.source)).size} 家媒体 · {group.length} 篇 · {date(group[0])}{topic.id && term && topic.keyword===term && group.some(a=>!topic.items.some(i=>i.article.id===a.id))?' · 未收录':''}</small></summary>
             {group.map(r=><button className="topic-link" key={r.id} disabled={busy} onClick={()=>add([r])}>＋ {r.source} · {r.title}</button>)}
             {group.length>1 && <button className="button secondary" disabled={busy} onClick={()=>add(group)}>整组加入</button>}
-          </details>)}
+          </details>))}
         </section>
       </aside>
       <fieldset className="card" disabled={busy}>
@@ -162,10 +149,11 @@ export function Research({request,selected,version}:{request:Request;selected:St
           <label>筛选选题证据<input aria-label="筛选选题证据" type="search" maxLength={120} value={evidence}
             placeholder="标题、摘要、来源、事实、引文或核实状态"
             onChange={e=>setEvidence(e.target.value)}/></label>
-          {evidenceTerm && <div role="status">匹配 {visible.length} / {topic.items.length} 篇，保存和导出仍包含全部材料。
+          {evidenceTerm && <div role="status">显示 {visible.length} / {topic.items.length} 篇，保存和导出仍包含全部材料。
             <button type="button" className="button secondary" onClick={()=>setEvidence('')}>显示全部</button></div>}
         </>}
-        {visible.map(i=><article key={i.article.id}>
+        {visible.map(i=><article key={i.article.id} onFocus={()=>setEditing(i.article.id)}
+          onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)) setEditing(undefined)}}>
           <small>{date(i.article)} · {i.article.source}</small>
           <h3>{i.article.url?<a href={i.article.url} target="_blank" rel="noreferrer">{i.article.title}</a>:i.article.title}</h3>
           <p>{i.article.summary}</p>

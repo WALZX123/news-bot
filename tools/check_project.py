@@ -57,6 +57,32 @@ def read_text(path, staged):
     return (ROOT / path).read_text(encoding="utf-8-sig")
 
 
+def dependency_errors(path, tree):
+    """Check direct Python imports without executing application code."""
+    if path.parts[0] == "src":
+        forbidden = {"workbench", "web"}
+    elif path.parts[:2] == ("workbench", "backend") and path.name != "service.py":
+        forbidden = {"workbench.backend.service"}
+        if path.name == "research_store.py":
+            forbidden.update({"fastapi", "workbench.backend.research"})
+    else:
+        return
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            prefix = list(path.parts[:-node.level]) if node.level else []
+            if node.module:
+                prefix.append(node.module)
+            names = [".".join([*prefix, alias.name]) for alias in node.names]
+        else:
+            continue
+        for name in names:
+            if any(name == base or name.startswith(base + ".") for base in forbidden):
+                yield f"architecture: {path.as_posix()}:{node.lineno} reverse dependency {name}"
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--staged", action="store_true", help="Read actual Git index bytes for source and credential checks.")
@@ -66,7 +92,8 @@ def main():
     python_files = [path for path in paths if path.suffix == ".py"]
     for path in python_files:
         try:
-            ast.parse(read_text(path, staged), filename=str(path))
+            module = ast.parse(read_text(path, staged), filename=str(path))
+            errors.extend(dependency_errors(path, module))
         except (SyntaxError, UnicodeError) as exc:
             errors.append(f"syntax: {path} ({type(exc).__name__})")
     env = Environment(loader=FileSystemLoader(str(ROOT / "web/templates")))

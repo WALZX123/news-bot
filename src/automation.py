@@ -80,11 +80,14 @@ def scheduler_status(config_path):
         try:
             if heartbeat is not None:
                 stalled = now - datetime.fromisoformat(heartbeat) > timedelta(seconds=45)
-            if state.get("state") == "running" and state.get("attention_after") is not None:
-                slow = now > datetime.fromisoformat(state["attention_after"])
         except (ValueError, TypeError, OverflowError):
             invalid_clock = True
             heartbeat = None
+        if state.get("state") == "running" and state.get("attention_after") is not None:
+            try:
+                slow = now > datetime.fromisoformat(state["attention_after"])
+            except (ValueError, TypeError, OverflowError):
+                invalid_clock = True
     status = state.get("state", "starting") if active else "stopped"
     if invalid_clock:
         status = "invalid_clock"

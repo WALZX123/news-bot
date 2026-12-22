@@ -1,0 +1,37 @@
+# 模块职责与排障入口
+
+先确定出错的操作、记录编号和时间，再查下面的模块。复现使用隔离数据。不要把配置、密钥、正文或完整请求写入日志或工单。
+
+## 业务归属
+
+| 变更或故障 | 入口与责任 | 验收重点 |
+|---|---|---|
+| 调度、心跳 | `src/automation.py` 管理运行锁、任务状态与时间，`workbench/src/operations.tsx` 展示 | 运行锁、时间损坏、有效心跳保留 |
+| 来源抓取 | `src/fetcher.py` 执行采集，`rss_policy.py` 及 `url_safety.py` 约束访问 | 站点权限、主机间隔、冷却和超时 |
+| 分析与用量 | `src/analyzer.py` 组装分析，`model_api.py` 处理模型请求，`usage.py` 管理预算记录 | 模型异常、预算耗尽、缓存复用 |
+| 投递 | `src/pipeline.py` 编排任务，`storage.py` 保存处理状态，`sender.py` 解释回执 | 结果未知先核查，防重复发送 |
+| 工作台 | `workbench/server.ts` 管同源网关与白名单，`backend/service.py` 管应用生命周期、授权、连接和路由组装 | 接口路径、授权、工作区、超时、释放 |
+| 工作台页面 | `workbench/src/main.tsx` 组装页面，领域交互放到对应页面文件 | 路由、加载失败、重试、窄屏和键盘 |
+
+## 事件与选题
+
+1. `workbench/src/research.tsx` 负责选题编辑、筛选焦点、保存与导出。`researchData.tsx` 管理历史、用量、事件三个独立查询及失败重试，切换查询时隔离旧结果。
+2. `workbench/backend/event_search.py` 按版本和关键词共享进行中的查询，最多 16 个不同任务，最多 2 个同时执行。取消一个等待者不会取消共享工作。变更新闻后调用 invalidate，退出时先 drain 再关库。标题分组规则属于 `src/related.py`。
+3. `workbench/backend/research.py` 定义选题输入、核验新闻版本和逐字证据，按需从服务注入的新闻读取函数加载新增材料。旧证据使用已保存的服务器快照。导出格式交给 `research_export.py`。
+4. `workbench/backend/research_store.py` 负责选题表、工作区隔离、快照解码与版本冲突。连接由调用方提供，存储层不处理 HTTP。数据库结构沿用原表，无需迁移。
+
+## 定位规则
+
+| 错误码 | 核查位置与处理 |
+|---|---|
+| research.busy | 事件请求已达容量，先等待现有检索结束 |
+| research.quote_mismatch / research.support_missing | 按新闻编号核对原句、待验证事实和核实状态 |
+| research.article_changed | 按新闻编号重新选稿并核对版本 |
+| research.conflict | 按选题编号检查多窗口覆盖，先导出未保存资料再刷新 |
+| research.snapshot_invalid | 按选题编号核查工作台 drafts.sqlite3 中的快照。损坏记录会使历史列表读取失败。保留原库，不自动删除或重写 |
+
+## 防止职责回流
+
+`python -B tools/check_project.py` 检查静态 Python 导入。核心层不能依赖 web 或 workbench，工作台后端业务文件不能反向导入 service，选题存储层不能导入 FastAPI 或选题路由。失败显示文件、行号和依赖名。动态导入、前端依赖和业务语义仍需评审。
+
+按 [开发准则](../CODING_STANDARDS.md) 选择回归。审阅时核对模块职责、异常是否可定位、敏感信息是否外泄、跨库和并发边界、前端及入口文档是否同步。现存发布、报告和采集路由仍在 service.py，后续按业务改动逐步拆出。

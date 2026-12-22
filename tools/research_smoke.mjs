@@ -120,6 +120,25 @@ async function verifyEvidence() {
     await until(term==='no-match-xyz' ? "!document.querySelector('.research article')" :
       "document.querySelector('.research article')?.innerText.includes('Fixture')");
   }
+  const claim = `document.querySelector('[aria-label="事实"]')`;
+  const search = `document.querySelector('[aria-label="筛选选题证据"]')`;
+  await until('('+claim+'.focus(),true)');
+  await send('Input.insertText',{text:'uniqueMarker'});
+  await until('('+search+'.focus(),true)');
+  await send('Input.insertText',{text:'uniqueMarker'});
+  await until('('+claim+'.select(),true)');
+  await send('Input.insertText',{text:'new'});
+  await send('Input.insertText',{text:' facts'});
+  await until('document.activeElement==='+claim+' && '+claim+'.value==="new facts"');
+  await until('('+search+'.focus(),true)');
+  await until("!document.querySelector('.research article')");
+  await until("(document.querySelector('.research-bar button').click(),true)");
+  await until("document.body.innerText.includes('已保存到本机')");
+  await send('Page.reload');
+  await sleep(600);
+  await until("document.querySelector('.research section button.topic-link') && (document.querySelector('.research section button.topic-link').click(),true)");
+  await until(claim+'?.value==="new facts"');
+  console.log('Filtered edit and hidden evidence save OK');
 }
 
 async function verifyReading() {

@@ -112,13 +112,36 @@ reports:
             text = "".join(ElementTree.fromstring(doc.read("word/document.xml")).itertext())
             self.assertIn("第二行 <说明> & 资料", text)
 
+    def test_topic_with_invalid_json_has_a_safe_diagnostic(self):
+        body = {"title":"资料", "stage":"调查中", "items":[]}
+        topic = self.client.post("/research", json=body).json()
+        with service.draft_db() as db:
+            db.execute("UPDATE research SET payload=? WHERE id=?", ("private broken", topic["id"]))
+        for route in ("/research", f"/research/{topic['id']}/export/csv?version=1"):
+            response = self.client.get(route)
+            self.assertEqual(response.status_code, 500)
+            self.assertIn(f"research.snapshot_invalid #{topic['id']}", response.json()["detail"])
+            self.assertNotIn("private", response.text)
+
+    def test_missing_article_is_reported_before_rendering(self):
+        body = {"title":"资料", "stage":"调查中", "items":[]}
+        topic = self.client.post("/research", json=body).json()
+        topic["items"] = [{}]
+        with service.draft_db() as db:
+            db.execute("UPDATE research SET payload=? WHERE id=?", (json.dumps(topic), topic["id"]))
+        response = self.client.get("/research")
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("research.snapshot_invalid", response.json()["detail"])
+
     def test_topic_revision_and_evidence(self):
         row = dict(id=12, title="厂区调整", summary="涉及 12 人", url="https://example.org/story",
                    processing_state="pending", skip_reason="", published_at=None, source="A", created_at=datetime.now())
         item = {"news_id": 12, "revision": service.article(row)["revision"], "claim":"人数", "quote":"10 人"}
         body = {"title":"就业", "stage":"调查中", "items":[item]}
         with patch.object(service, "selected_articles", return_value=[row]):
-            self.assertEqual(self.client.post("/research", json=body).status_code, 422)
+            rejected = self.client.post("/research", json=body)
+            self.assertEqual(rejected.status_code, 422)
+            self.assertIn("research.quote_mismatch #12", rejected.json()["detail"])
             item["quote"] = "12 人"
             first = self.client.post("/research", json=body).json()
             body.update(id=first["id"], revision=first["revision"])
@@ -128,6 +151,39 @@ reports:
             self.assertEqual(self.client.post("/research", json=body).status_code, 409)
             self.assertEqual(self.client.get("/research").json()[0]["items"][0]["quote"], "12 人")
         self.assertEqual(self.client.get("/research/usage").json()["rows"], [])
+
+    def test_event_limit_and_invalidation(self):
+        import asyncio
+        from workbench.backend.event_search import EventCapacity, EventSearch
+
+        async def exercise():
+            release = asyncio.Event()
+            calls = []
+
+            async def load(query):
+                calls.append(query)
+                await release.wait()
+                return query
+
+            search = EventSearch(load)
+            tasks = [asyncio.create_task(search.search("same"))]
+            await asyncio.sleep(0)
+            search.invalidate()
+            tasks.append(asyncio.create_task(search.search("same")))
+            tasks.extend(asyncio.create_task(search.search(str(i))) for i in range(14))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            try:
+                self.assertEqual(calls, ["same", "same"])
+                with self.assertRaises(EventCapacity):
+                    await asyncio.wait_for(search.search("overflow"), 1)
+            finally:
+                release.set()
+                await search.drain()
+                await asyncio.gather(*tasks)
+            self.assertEqual(await search.search("overflow"), "overflow")
+
+        asyncio.run(exercise())
 
     def test_concurrent_events_share_work_and_cache_invalidation_wins(self):
         import asyncio
@@ -149,7 +205,8 @@ reports:
                 results = await asyncio.gather(*jobs, return_exceptions=True)
                 self.assertEqual(results[1:], [["fixture"]] * 19)
                 self.assertEqual(loader.await_count, 1)
-                self.assertFalse(service.app.state.event_queries)
+                self.assertEqual(await service.research_events("topic"), ["fixture"])
+                self.assertEqual(loader.await_count, 2)
 
             started.clear()
             release.clear()
