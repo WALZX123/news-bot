@@ -42,7 +42,7 @@ const dates = new Intl.DateTimeFormat('zh-CN', {
 const date = (value?: string | null) => value ? dates.format(new Date(value)) : '—';
 const modes = { collect: '仅采集', full: '完整流水线' };
 const labels: Record<string, string> = {
-  starting: '启动中', running: '执行中', waiting: '等待下次运行', stopped: '已停止', stalled: '心跳超时', slow: '本轮耗时异常',
+  starting: '启动中', running: '执行中', waiting: '等待下次运行', stopped: '已停止', invalid_clock: '运行时间记录异常', stalled: '心跳超时', slow: '本轮耗时异常',
   succeeded: '完成', failed: '失败', partial: '部分失败', skipped: '无待处理内容', busy: '已有任务执行',
 };
 const tabs = [
@@ -243,7 +243,7 @@ export function AutomationPanel({ request }: { request: Request }) {
     {error && <p className="operation-alert error" role="alert">{error}</p>}
     <section className="card operations-section">
       <div className="operations-heading"><h2>后台调度器</h2>
-        {state && <span className={'badge ' + (state.active ? 'green' : 'neutral')}>{labels[state.state] || state.state}</span>}
+        {state && <span className={'badge ' + (state.active && !['invalid_clock','slow','stalled'].includes(state.state) ? 'green' : 'neutral')}>{labels[state.state] || state.state}</span>}
       </div>
       <div className="automation-status">
         <div><Activity size={16} /><span>运行模式</span><strong>{state?.mode ? modes[state.mode] : '—'}</strong></div>
@@ -256,12 +256,20 @@ export function AutomationPanel({ request }: { request: Request }) {
         <button className="button secondary" disabled={commandPending || !state?.active || state.stopping} onClick={() => command('stop')}>停止后台</button>
       </div>
       <p className="operation-note">仅采集只入库。完整模式在窗口内可调用模型、生成报告并推送到钉钉。两种模式共用站点访问限制。</p>
+      {state?.state==='invalid_clock' && <p className="operation-alert">自动化仍持有运行锁，无法判断心跳或任务耗时。请先核查运行记录，勿重复启动。</p>}
       {state?.heartbeat_at && <p className="operation-note">最近心跳 {date(state.heartbeat_at)}</p>}
       {state?.requested_mode && <p className="operation-alert">本轮结束后切换到{modes[state.requested_mode]}。</p>}
       {state?.stopping && <p className="operation-alert">本轮结束后停止。</p>}
     </section>
     <section className="card operations-section"><h2>近期运行</h2>
       {state?.recent_runs.length ? <div className="operations-history">
+        <div className="run-counts" aria-label="近期运行合计">
+          <span>最近 {state.recent_runs.length} 轮</span>
+          {Array.from(new Set(state.recent_runs.map(r=>r.status))).map(status=>
+            <span key={status}>{labels[status] || status} {state.recent_runs.filter(r=>r.status===status).length}</span>)}
+          <span>累计入库 {state.recent_runs.reduce((sum,r)=>sum+(r.inserted??0),0)} 篇</span>
+          <span>记录错误 {state.recent_runs.reduce((sum,r)=>sum+(r.errors??0),0)} 次</span>
+        </div>
         {state.recent_runs.map(run => <article key={run.started_at}>
           <header><strong>{labels[run.status] || run.status}</strong><span>{modes[run.mode]} · {date(run.started_at)}</span></header>
           <p>{run.message}</p>

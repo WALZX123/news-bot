@@ -6,6 +6,11 @@ type Entry = {article:Story; origin:string; source_type:string; claim:string; qu
 type Topic = {id?:number; revision:number; title:string; keyword:string; stage:string; notes:string; items:Entry[]};
 type Usage = {daily:number; monthly:number; today:string; rows:{day:string; operation:string; calls:number; actual:number; reserved:number}[]};
 type Request = <T>(path:string, options?:RequestInit)=>Promise<T>;
+function matchesEvidence(item:Entry, term:string) {
+  const {article,origin,source_type,claim,quote,verdict} = item;
+  return [article.title,article.source,article.summary,origin,source_type,claim,quote,verdict]
+    .some(value=>value?.toLowerCase().includes(term));
+}
 const stages = ['待观察','候选选题','调查中','资料齐备','创作中','已完成','已归档'];
 const blank = ():Topic => ({revision:0,title:'',keyword:'',stage:stages[0],notes:'',items:[]});
 const stamp = (a:Story) => a.published_at || a.created_at;
@@ -46,6 +51,7 @@ export function Research({request,selected,version}:{request:Request;selected:St
   const [busy,setBusy] = useState(false);
   const [usage,setUsage] = useState<Usage>();
   const [loading,setLoading] = useState(false);
+  const [evidence,setEvidence] = useState('');
   const [history,setHistory] = useState('');
   const [filter,setFilter] = useState('');
   useEffect(()=>{
@@ -72,6 +78,7 @@ export function Research({request,selected,version}:{request:Request;selected:St
   function change(patch:Partial<Topic>) {setDirty(true);setMessage('');setTopic({...topic,...patch})}
   function choose(next:Topic) {
     if(dirty && !confirm('放弃尚未保存的修改？')) return;
+    setEvidence('');
     setTopic(next);setDirty(false);setMessage('');setQuery(next.keyword);setTerm(next.keyword);setReload(x=>x+1);
   }
   function add(rows:Story[]) {
@@ -107,6 +114,12 @@ export function Research({request,selected,version}:{request:Request;selected:St
       setTopic(data);setTopics(old=>[data,...old.filter(t=>t.id!==data.id)]);setDirty(false);setMessage('已保存到本机');
     } catch(e) {setMessage((e as Error).message)} finally {setBusy(false)}
   }
+  const needle = history.trim().toLowerCase();
+  const evidenceTerm = evidence.trim().toLowerCase();
+  const visible = evidenceTerm ? topic.items.filter(item=>matchesEvidence(item,evidenceTerm)) : topic.items;
+  const found = topics.filter(t=>(!filter||t.stage===filter) && (!needle ||
+    [t.title,t.keyword,t.notes].some(value=>value.toLowerCase().includes(needle)) ||
+    t.items.some(item=>matchesEvidence(item,needle))));
   return <div className="research">
     <header className="page-title"><div><h1>事件与选题</h1><p>追踪报道、核对引文，整理可交接的研究资料。</p></div>
       <button className="button secondary" disabled={busy} onClick={()=>choose(blank())}>新建选题</button></header>
@@ -114,9 +127,10 @@ export function Research({request,selected,version}:{request:Request;selected:St
     <div className="research-grid">
       <aside>
         <section className="card"><h3>我的选题 · {topics.length}</h3>
-          <input placeholder="查找历史选题或笔记" aria-label="查找历史选题" value={history} onChange={e=>setHistory(e.target.value)}/>
+          <input placeholder="搜选题、笔记、报道、出处或引文" aria-label="查找历史选题" value={history} onChange={e=>setHistory(e.target.value)}/>
           <select aria-label="筛选阶段" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">全部阶段</option>{stages.map(s=><option key={s}>{s}</option>)}</select>
-          {topics.filter(t=>(!filter||t.stage===filter) && [t.title,t.keyword,t.notes].join(" ").toLowerCase().includes(history.trim().toLowerCase())).map(t=><button disabled={busy} className="topic-link" key={t.id} onClick={()=>choose(t)}>{t.title}<small>{t.stage} · {t.items.length} 篇</small></button>)}
+          {topics.length>0 && !found.length && <p role="status">没有匹配的选题，请调整关键词或进度。</p>}
+          {found.map(t=><button disabled={busy} className="topic-link" key={t.id} onClick={()=>choose(t)}>{t.title}<small>{t.stage} · {t.items.length} 篇</small></button>)}
         </section>
         <section className="card"><h3>事件中心</h3>
           <form onSubmit={e=>{e.preventDefault();setTerm(query.trim());setReload(x=>x+1)}}><input aria-label="检索事件" maxLength={80} placeholder="搜索标题或 RSS 摘录" value={query} onChange={e=>setQuery(e.target.value)}/><button className="button secondary">检索</button></form>
@@ -144,10 +158,18 @@ export function Research({request,selected,version}:{request:Request;selected:St
         <button className="button secondary" disabled={!selected.length} onClick={()=>add(selected)}>加入新闻库已选稿件（{selected.length}）</button>
         <p>按发布时间排列，缺失时使用入库时间。已保存的摘录保留首次收录版本。保存时核对引文是否逐字出现，事实判断由编辑负责。</p>
         {topic.items.length>0 && <p>已标注 {new Set(topic.items.map(i=>i.origin.trim()).filter(Boolean)).size} 个不同出处 · {topic.items.filter(i=>!i.origin.trim()).length} 篇待溯源 · {topic.items.filter(i=>i.verdict==='存在争议').length} 条有争议</p>}
-        {topic.items.map(i=><article key={i.article.id}>
+        {(topic.items.length>0 || evidence) && <>
+          <label>筛选选题证据<input aria-label="筛选选题证据" type="search" maxLength={120} value={evidence}
+            placeholder="标题、摘要、来源、事实、引文或核实状态"
+            onChange={e=>setEvidence(e.target.value)}/></label>
+          {evidenceTerm && <div role="status">匹配 {visible.length} / {topic.items.length} 篇，保存和导出仍包含全部材料。
+            <button type="button" className="button secondary" onClick={()=>setEvidence('')}>显示全部</button></div>}
+        </>}
+        {visible.map(i=><article key={i.article.id}>
           <small>{date(i.article)} · {i.article.source}</small>
           <h3>{i.article.url?<a href={i.article.url} target="_blank" rel="noreferrer">{i.article.title}</a>:i.article.title}</h3>
           <p>{i.article.summary}</p>
+          <small>新闻 #{i.article.id} · 版本 {i.article.revision}</small>
           <select aria-label="材料类型" value={i.source_type} onChange={e=>update(i,{source_type:e.target.value})}>{['未知','原始文件','原创报道','转载','评论'].map(s=><option key={s}>{s}</option>)}</select>
           <input placeholder="原始出处（机构、文号或原始链接）" aria-label="原始出处" maxLength={240} value={i.origin} onChange={e=>update(i,{origin:e.target.value})}/>
           <input placeholder="待验证的事实" aria-label="事实" maxLength={500} value={i.claim} onChange={e=>update(i,{claim:e.target.value})}/>

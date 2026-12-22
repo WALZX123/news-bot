@@ -74,13 +74,27 @@ def scheduler_status(config_path):
             active = not available
     mode_request = _read(directory / "automation.mode")
     heartbeat = state.get("heartbeat_at")
-    stalled = bool(active and heartbeat and
-                   datetime.now(timezone.utc) - datetime.fromisoformat(heartbeat) > timedelta(seconds=45))
-    slow = bool(active and state.get("state") == "running" and state.get("attention_after") and
-                datetime.now(timezone.utc) > datetime.fromisoformat(state["attention_after"]))
+    invalid_clock = stalled = slow = False
+    if active:
+        now = datetime.now(timezone.utc)
+        try:
+            if heartbeat is not None:
+                stalled = now - datetime.fromisoformat(heartbeat) > timedelta(seconds=45)
+            if state.get("state") == "running" and state.get("attention_after") is not None:
+                slow = now > datetime.fromisoformat(state["attention_after"])
+        except (ValueError, TypeError, OverflowError):
+            invalid_clock = True
+            heartbeat = None
+    status = state.get("state", "starting") if active else "stopped"
+    if invalid_clock:
+        status = "invalid_clock"
+    elif stalled:
+        status = "stalled"
+    elif slow:
+        status = "slow"
     return {
         "active": active,
-        "state": "stalled" if stalled else "slow" if slow else state.get("state", "starting") if active else "stopped",
+        "state": status,
         "mode": state.get("mode") if active else None,
         "instance": state.get("instance") if active else None,
         "started_at": state.get("started_at") if active else None,

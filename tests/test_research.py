@@ -36,6 +36,12 @@ class ResearchTests(unittest.TestCase):
             return dict(id=index, title=title, created_at=now, published_at=now, url=f"https://example.org/{index}")
 
         for left, right, grouped in [
+            ("北星发布 T30 平板", "北星正式发布 T30 平板", True),
+            ("青山宣布召回旗下 K36 车型", "青山召回 K36 车型", True),
+            ("北星非正式发布 T30 平板", "北星发布 T30 平板", False),
+            ("北星计划发布 T30 平板", "北星正式发布 T30 平板", False),
+            ("北星否认发布 T30 平板", "北星正式发布 T30 平板", False),
+            ("北星发布 T30 平板", "北星正式发布 T31 平板", False),
             ("制造业新订单指数为 51.1", "制造业新订单指数为 51.2", False),
             ("企业计划关闭生产基地并裁员一万人", "企业否认关闭生产基地并裁员一万人", False),
             ("行业日报：最新就业动态", "行业日报：最新就业动态", False),

@@ -192,6 +192,17 @@ def coverage(rows):
     return {key: len(names) for key, names in counts.items()}
 
 
+def _event_key(title, headline):
+    # Only normalize narrow wording variants for editorial candidates.
+    # Keep attribution, product identifiers and negations in the comparison.
+    key = title_key(title)
+    if headline.action == "launch":
+        return re.sub(r"(?<!非)正式发布", "发布", key)
+    if headline.action == "recall":
+        return key.replace("宣布召回旗下", "召回")
+    return key
+
+
 def event_groups(rows):
     """Compare each candidate with one anchor, avoiding transitive merges."""
     groups = []
@@ -199,7 +210,7 @@ def event_groups(rows):
         stamp = article_time(row)
         title = _headline(row["title"])
         identity = original_identity(row["url"])
-        key = title_key(row["title"])
+        key = _event_key(row["title"], title)
         for when, anchor, url, anchor_key, items in groups:
             if not stamp or not when or abs(stamp - when) > EVENT_WINDOW:
                 continue

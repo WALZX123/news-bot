@@ -51,8 +51,17 @@ async function checkPalette(dark) {
 }
 try {
   await verifyThemeAndResearch();
+  await verifyEvidence();
   await verifyReading();
   await verifySourceAndLayout();
+  for (const [route,label] of Object.entries({
+    home:'工作台',news:'新闻库',research:'事件与选题',publish:'发布台',sources:'来源管理',
+    drafts:'简报草稿',batches:'推送批次',reports:'周期报告',automation:'自动化运行',settings:'系统设置'
+  })) {
+    await until("(location.hash='"+route+"',true)");
+    await until("document.querySelector('.open-tab span')?.textContent==='"+label+"'");
+  }
+  console.log('All ten navigation labels OK');
   console.log('Chrome: event selection, topic save and reload OK');
 } finally {
   socket.send(JSON.stringify({id:++seq,method:'Browser.close'}));
@@ -96,6 +105,21 @@ async function verifyThemeAndResearch() {
   await until("document.querySelector('.theme-picker select')?.value==='dark'");
   console.log('System theme, overrides and saved preference OK');
   await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
+}
+
+async function verifyEvidence() {
+  await until("(document.querySelector('.research section button.topic-link').click(),true)");
+  for (const term of ['no-match-xyz','fixture','']) {
+    await until(`(() => {
+      const input=document.querySelector('[aria-label="筛选选题证据"]');
+      if (!input) return false;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'${term}');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      return true;
+    })()`);
+    await until(term==='no-match-xyz' ? "!document.querySelector('.research article')" :
+      "document.querySelector('.research article')?.innerText.includes('Fixture')");
+  }
 }
 
 async function verifyReading() {

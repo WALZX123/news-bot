@@ -21,6 +21,12 @@ class AutomationTest(unittest.TestCase):
             def execute(collect_only):
                 self.assertTrue(collect_only)
                 self.assertEqual(scheduler_status(path)["state"], "running")
+                state = Path(directory) / "runtime" / "automation.json"
+                snapshot = json.loads(state.read_text(encoding="utf-8"))
+                for key in ("heartbeat_at", "attention_after"):
+                    state.write_text(json.dumps({**snapshot, key: "invalid"}), encoding="utf-8")
+                    self.assertEqual("invalid_clock", scheduler_status(path)["state"])
+                state.write_text(json.dumps(snapshot), encoding="utf-8")
                 self.assertTrue(request_stop(path))
                 return {"status": "succeeded", "inserted": 4, "fetched": 5, "sent": 0}
 
