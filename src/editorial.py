@@ -90,12 +90,12 @@ def summarize(config, rows, *, force=False, metrics=None):
     with analyzer.model_budget(config.ai):
         for index in range(0, len(claimed), 4):
             group = claimed[index:index + 4]
+            failures = {}
             try:
-                result = analyzer.summarize_articles(group, config.ai)
+                result = analyzer.summarize_articles(group, config.ai, failures=failures)
             except analyzer.ModelResponseError as error:
                 result = {}
-                if metrics is not None:
-                    metrics.setdefault("error_codes", []).append(failure_code(error))
+                failures = {row["id"]: failure_code(error) for row in group}
             with editorial_db(config) as db:
                 for row in group:
                     article = result.get(row["id"])
@@ -104,12 +104,18 @@ def summarize(config, rows, *, force=False, metrics=None):
                          WHERE workspace=? AND article=? AND owner=?""",
                          ("ready" if text else "failed", text, time.time() + 900 if not text else 0,
                           time.time(), workspace, row["id"], owner))
+                    if not change.rowcount:
+                        failures[row["id"]] = "summary_lease"
                     if article and change.rowcount:
                         db.execute("""INSERT INTO summary_evidence VALUES (?,?,?,?)
                             ON CONFLICT(workspace,article) DO UPDATE SET
                                 fingerprint=excluded.fingerprint,quotes=excluded.quotes""",
                                    (workspace, row["id"], _fingerprint(row), json.dumps(article["evidence"], ensure_ascii=False)))
                         written += 1
+            if metrics is not None and failures:
+                metrics.setdefault("error_codes", []).extend(dict.fromkeys(failures.values()))
+                metrics.setdefault("failures", []).extend(
+                    {"id": identifier, "code": code} for identifier, code in failures.items())
     if metrics is not None:
         metrics["failed"] = len(claimed) - written
     return written

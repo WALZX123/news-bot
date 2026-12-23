@@ -29,6 +29,12 @@ def check(cfg, root, chrome):
                        encoding="utf-8")
     assert import_feed(settings, store, "wire", archive) == 1
     assert import_feed(settings, store, "wire", archive) == 0
+    runtime = root / "runtime"
+    runtime.mkdir(exist_ok=True)
+    stage = dict(stage="summaries", status="partial", duration_ms=3,
+                 failures=[dict(id=42, code="budget_daily"), dict(id=43, code="summary_quote")])
+    run = dict(mode="full", status="partial", started_at="2026-01-01T00:00:00Z", stages=[stage])
+    (runtime / "automation.json").write_text(json.dumps({"recent_runs":[run]}), encoding="utf-8")
     ready = root / "ready.json"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

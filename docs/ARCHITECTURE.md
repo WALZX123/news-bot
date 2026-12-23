@@ -22,10 +22,19 @@
 
 `TopicHistory.tsx` 管理历史筛选、防抖和翻页。GET /research 传 limit（1 至 50）返回 topics、next、skipped 和 invalid，后两项为本次扫描跳过的数量和前十个编号。游标按更新时间和编号倒序，继续查询时沿用相同条件。无 limit 时保留旧数组接口。关键词逐条匹配已解码字段，未命中可能扫描整个工作区。
 
+## 新闻阅读摘要
+
+`src/summary_validation.py` 构建输入、校验整组身份并逐条核验引文，不访问模型或数据库。`analyzer.py` 负责请求及共享任务预算，`usage.py` 预留日月额度。预留成功后才扣任务次数与预留量。`editorial.py` 负责领取、写入和失败冷却。`pipeline.py` 将失败编号及代码写入摘要阶段，`run-diagnostics.tsx` 展示，错误明细不保存模型原文。
+
 ## 定位规则
 
 | 错误码 | 核查位置与处理 |
 |---|---|
+| summary_identity / summary_missing | 核对整组编号是否合法，或模型是否遗漏个别新闻 |
+| summary_text / summary_evidence / summary_quote / summary_duplicate | 检查摘要格式、证据结构、逐字引用与去重 |
+| summary_lease | 写入时处理权已变更，刷新后核对实际缓存 |
+| budget_calls / budget_time / budget_input / budget_tokens | 本轮调用次数、总时限、输入字符或 Token 预留上限 |
+| budget_daily / budget_monthly / budget_ledger | 日、月剩余额度或账本预留失败 |
 | research.cursor | 游标无效，回第一页重新查询 |
 | research.busy | 事件请求已达容量，先等待现有检索结束 |
 | research.quote_mismatch / research.support_missing | 按新闻编号核对原句、待验证事实和核实状态 |

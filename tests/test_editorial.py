@@ -36,6 +36,64 @@ class EditorialTests(TestCase):
         self.assertEqual({"status": "ready", "summary": "AI text", "evidence": evidence}, article_summary(self.config, story))
         self.assertEqual("pending", article_summary(self.config, {**story, "summary": "Revised excerpt"})["status"])
 
+    def test_partial_summary_keeps_verified_peer_and_retries_only_failure(self):
+        a, b = self.rows
+        def answer(row, quote):
+            return {"id":row["id"], "summary":"result", "evidence":[{"field":"excerpt","quote":quote}]}
+        valid = answer(a, "Feed excerpt")
+        metrics = {}
+        with patch("src.analyzer._request_json", side_effect=[
+            {"articles":[valid, answer(b, "private fabrication")]},
+            {"articles":[answer(b, "Feed excerpt")]}
+        ]) as provider:
+            self.assertEqual(summarize(self.config, self.rows, metrics=metrics), 1)
+            self.assertEqual(metrics["failures"], [{"id":b["id"],"code":"summary_quote"}])
+            self.assertEqual(article_summary(self.config,a)["status"], "ready")
+            self.assertEqual(summarize(self.config, self.rows, force=True), 1)
+            self.assertEqual([r["id"] for r in provider.call_args.args[0]["untrusted_news"]], [b["id"]])
+
+    def test_invalid_unicode_cannot_rollback_valid_summary(self):
+        items = [{"id":row["id"], "summary":text,
+                  "evidence":[{"field":"excerpt","quote":"Feed excerpt"}]}
+                 for row,text in zip(self.rows, ["ok",chr(0xd800)])]
+        metrics = {}
+        with patch("src.analyzer._request_json", return_value={"articles":items}):
+            self.assertEqual(summarize(self.config, self.rows, metrics=metrics), 1)
+        self.assertEqual(metrics["error_codes"], ["summary_text"])
+        self.assertEqual(article_summary(self.config,self.rows[0])["summary"], "ok")
+
+    def test_denied_reservations_do_not_spend_task_calls(self):
+        ai = self.config.ai
+        ai._usage_path = str(Path(self.config.config_path).with_name("usage.db"))
+        ai.daily_token_budget = ai.max_calls = 1
+        with analyzer.model_budget(ai), patch("src.analyzer.ModelClient") as provider:
+            for row in self.rows:
+                metrics = {}
+                summarize(self.config, [row], metrics=metrics)
+                self.assertEqual(metrics["error_codes"], ["budget_daily"])
+            provider.assert_not_called()
+
+    def test_summary_budget_diagnostics_without_provider_calls(self):
+        self.config.ai._usage_path = str(Path(self.config.config_path).with_name("usage.db"))
+        with patch("src.analyzer.ModelClient") as provider:
+            for field, code in [("daily_token_budget", "budget_daily"),
+                                ("monthly_token_budget", "budget_monthly"),
+                                ("input_max_chars", "budget_input"),
+                                ("total_token_budget", "budget_tokens")]:
+                with self.subTest(field=field), patch.object(self.config.ai, field, 1):
+                    metrics = {}
+                    self.assertEqual(summarize(self.config, self.rows, force=True, metrics=metrics), 0)
+                    self.assertEqual(metrics["error_codes"], [code])
+            provider.assert_not_called()
+
+    def test_duplicate_response_ids_fail_closed(self):
+        item = {"id":self.rows[0]["id"], "summary":"result",
+                "evidence":[{"field":"excerpt","quote":"Feed excerpt"}]}
+        metrics = {}
+        with patch("src.analyzer._request_json", return_value={"articles":[item,item]}):
+            self.assertEqual(summarize(self.config,self.rows,metrics=metrics), 0)
+        self.assertEqual(metrics["error_codes"], ["summary_identity"])
+
     def test_invented_quote_is_rejected_and_retry_can_cache_real_quote(self):
         story = self.rows[0]
         item = {"id": story["id"], "summary": "AI text",

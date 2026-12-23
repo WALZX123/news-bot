@@ -61,7 +61,10 @@ try {
     await until("(location.hash='"+route+"',true)");
     await until("document.querySelector('.open-tab span')?.textContent==='"+label+"'");
   }
-  console.log('All ten navigation labels OK');
+  await until("(location.hash='automation',true)");
+  await until("document.querySelector('.run-diagnostics summary') && (document.querySelector('.run-diagnostics summary').click(),true)");
+  await until("document.body.innerText.includes('新闻 #42 · 当日剩余') && document.body.innerText.includes('新闻 #43 · 引文')");
+  console.log('All ten navigation labels and per-article diagnostics OK');
   console.log('Chrome: event selection, topic save and reload OK');
 } finally {
   socket.send(JSON.stringify({id:++seq,method:'Browser.close'}));

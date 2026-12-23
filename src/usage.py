@@ -22,6 +22,10 @@ def ledger(path):
         yield db
 
 
+class CalendarLimit(ValueError):
+    pass
+
+
 def reserve(config, operation, amount):
     if not config._usage_path:
         if config.daily_token_budget or config.monthly_token_budget:
@@ -30,12 +34,13 @@ def reserve(config, operation, amount):
     with ledger(config._usage_path) as db:
         db.execute("BEGIN IMMEDIATE")
         day = today()
-        for period, limit in ((day, config.daily_token_budget), (day[:7] + "-01", config.monthly_token_budget)):
+        for period, limit, code in ((day, config.daily_token_budget, "budget_daily"),
+                                    (day[:7] + "-01", config.monthly_token_budget, "budget_monthly")):
             if limit:
                 used, = db.execute("SELECT COALESCE(SUM(COALESCE(actual,reserved)),0) FROM usage WHERE day BETWEEN ? AND ?",
                                    (period, day)).fetchone()
                 if used + amount > limit:
-                    raise ValueError("Calendar token budget reached")
+                    raise CalendarLimit(code)
         return db.execute("INSERT INTO usage(day,operation,model,reserved) VALUES(?,?,?,?)",
                           (day, operation, config.model, amount)).lastrowid
 

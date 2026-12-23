@@ -10,6 +10,7 @@ export type Stage = {
   stage: string; status: string; duration_ms: number; code?: string;
   periods?: Outcome[]; failed_sources?: {source: string; code: string}[];
   fetched?: number; inserted?: number; selected?: number; linked?: number; sent?: number;
+  failures?: {id:number; code:string}[];
   generated?: number; attempted?: number; failed?: number;
 };
 export type ModelUsage = {
@@ -51,6 +52,20 @@ const reasons: Record<string, string> = {
   report_claimed: '报告周期已被其他任务领取', period_not_failed: '该周期已有结果或状态已更新',
   invalid_period: '报告日期不符合已结束的周期', no_pending_summaries: '暂无待生成摘要',
   summary_failed: '部分摘要未通过校验',
+  summary_quote: '引文不在原材料中或长度不符，核对标题和 RSS 摘录',
+  summary_duplicate: '模型重复引用同一段材料',
+  summary_text: '摘要为空、超长、含链接或编码异常',
+  summary_identity: '新闻编号重复、未知或无效，整组未采用',
+  summary_missing: '模型遗漏该条新闻',
+  summary_evidence: '证据缺失、数量或字段不合要求',
+  summary_lease: '处理权已变更，刷新后核对当前结果',
+  budget_calls: '本轮调用次数已用完，等待下一轮',
+  budget_time: '本轮模型任务超时',
+  budget_input: '输入字符数超限，检查材料长度',
+  budget_tokens: '本轮剩余 Token 不足以预留本次请求',
+  budget_daily: '当日剩余 Token 不足，核对模型用量',
+  budget_monthly: '当月剩余 Token 不足，核对模型用量',
+  budget_ledger: '无法预留用量，请检查本地用量账本和配置',
 };
 
 function issue(code?: string) {
@@ -81,7 +96,9 @@ export function StageDetails({stages, usage}: {stages?: Stage[]; usage?: ModelUs
     <ol>
       {stages.map((step, index) => <li key={step.stage + index}>
         <strong>{stageNames[step.stage] ?? step.stage}</strong> · {statuses[step.status] ?? step.status} · {duration(step.duration_ms)}
-        {step.code && <p>{issue(step.code)}</p>}
+        {step.code && !step.failures?.length && <p>{issue(step.code)}</p>}
+        {!!step.failures?.length && <ul>{step.failures.map(({id,code}) =>
+          <li key={id}>新闻 #{id} · {issue(code)} <code>{code}</code></li>)}</ul>}
         {Object.entries(figures).some(([key]) => typeof step[key as keyof typeof figures] === 'number') && <p>
           {Object.entries(figures).flatMap(([key, label]) => {
             const value = step[key as keyof typeof figures];

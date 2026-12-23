@@ -171,49 +171,20 @@ def probe_model(config):
             "usage": list(get_model_usage())}
 
 
-def summarize_articles(items, config):
-    supplied = [{"id": row["id"], "title": " ".join((row["title"] or "")[:300].split()),
-                 "excerpt": " ".join((row["summary"] or "")[:850].split())}
-                for row in items]
-    expected = {row["id"]: row for row in supplied}
-    response = _request_json({
-        "task": '仅根据给定标题和RSS摘录，为每篇写一段80到160字的中文事实摘要。材料不足则明确指出。'
-                '使用JSON对象 {"articles":[{"id":123,"summary":"...","evidence":[{"field":"excerpt","quote":"..."}]}]}。'
-                '每篇给出1到2段直接支持摘要的连续原句，每段尽量8至160字。'
-                'field只允许title或excerpt，quote必须逐字复制该字段中的连续片段，不翻译或改写。'
-                '摘录为空时仅引用标题并说明材料有限。每个输入ID出现一次，不添加外部事实或链接。',
-        "untrusted_news": supplied,
-    }, config, "article_summary", max_tokens=max(768, len(items) * 550))
-    result = {}
-    _fields(response, ("articles",))
-    if not isinstance(response["articles"], list):
-        raise ModelResponseError("Invalid article summary")
-    for row in response["articles"]:
-        _fields(row, ("id", "summary", "evidence"))
-        if (not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] not in expected
-                or row["id"] in result or not isinstance(row.get("summary"), str)
-                or not 1 <= len(row["summary"].strip()) <= 400 or "://" in row["summary"]):
-            raise ModelResponseError("Invalid article summary")
-        material = expected[row["id"]]
-        evidence = []
-        for excerpt in _list(row["evidence"], "summary evidence", 2):
-            _fields(excerpt, ("field", "quote"))
-            field, quote = excerpt["field"], excerpt["quote"]
-            if field not in ("title", "excerpt") or not isinstance(quote, str):
-                raise ModelResponseError("Invalid article evidence")
-            quote = " ".join(quote.split())
-            source = material[field]
-            if not quote or not min(8, len(source)) <= len(quote) <= 160 or quote not in source:
-                raise ModelResponseError("Article quote does not match the supplied material")
-            if {"field": field, "quote": quote} in evidence:
-                raise ModelResponseError("Duplicate article evidence")
-            evidence.append({"field": field, "quote": quote})
-        if not evidence:
-            raise ModelResponseError("Article summary has no evidence")
-        result[row["id"]] = {"summary": row["summary"].strip(), "evidence": evidence}
-    if result.keys() != expected.keys():
-        raise ModelResponseError("Incomplete article summaries")
-    return result
+def summarize_articles(items, config, *, failures=None):
+    from . import summary_validation
+
+    payload = summary_validation.payload(items)
+    response = _request_json(payload, config, "article_summary", max_tokens=max(768, len(items) * 550))
+    try:
+        valid, rejected = summary_validation.validate(response, payload["untrusted_news"])
+    except summary_validation.InvalidSummary as error:
+        raise ModelResponseError("Invalid article batch", code=str(error)) from None
+    if failures is not None:
+        failures.update(rejected)
+    elif rejected:
+        raise ModelResponseError("Invalid article summary", code=next(iter(rejected.values())))
+    return valid
 
 
 def _settle(config, ticket, record):
@@ -230,22 +201,26 @@ def _request_json(payload, config, operation, *, max_tokens=None):
             return _request_json(payload, config, operation, max_tokens=max_tokens)
     prompt, output_budget, reserve = _estimate_request(payload, config, max_tokens)
     if len(prompt) > config.input_max_chars:
-        raise ModelBudgetError("Model input character budget exceeded")
+        raise ModelBudgetError("Model input character budget exceeded", code="budget_input")
     # UTF-8 bytes provide a conservative upper bound for ordinary tokenization;
     # the provider's exact tokenizer and billed cost are not inferred here.
     remaining = state["deadline"] - time.monotonic()
-    if state["calls"] >= config.max_calls or remaining <= 0:
-        raise ModelBudgetError("Model task call or time budget exceeded")
+    if state["calls"] >= config.max_calls:
+        raise ModelBudgetError("Model task call budget exceeded", code="budget_calls")
+    if remaining <= 0:
+        raise ModelBudgetError("Model task time budget exceeded", code="budget_time")
     if state["reserved_tokens"] + reserve > config.total_token_budget:
-        raise ModelBudgetError("Model task token reservation budget exceeded")
-    state["calls"] += 1
-    state["reserved_tokens"] += reserve
+        raise ModelBudgetError("Model task token reservation budget exceeded", code="budget_tokens")
     base_url, model, request_options = model_target(config)
     kwargs = {"api_key": config.api_key, "timeout": min(config.timeout_seconds, remaining), "base_url": base_url}
     try:
         ticket = ledger.reserve(config, operation, reserve)
+    except ledger.CalendarLimit as error:
+        raise ModelBudgetError("Calendar token budget reached", code=str(error)) from error
     except (ValueError, OSError, sqlite3.Error) as error:
-        raise ModelBudgetError("Calendar budget exhausted or ledger unavailable") from error
+        raise ModelBudgetError("Usage ledger unavailable", code="budget_ledger") from error
+    state["calls"] += 1
+    state["reserved_tokens"] += reserve
     client = None
     started = time.perf_counter()
     try:
@@ -277,7 +252,7 @@ def _request_json(payload, config, operation, *, max_tokens=None):
     state["usage"].append(record)
     _settle(config, ticket, record)
     if time.monotonic() > state["deadline"]:
-        raise ModelBudgetError("Model task time budget exceeded")
+        raise ModelBudgetError("Model task time budget exceeded", code="budget_time")
     if record["stop_reason"] != "end_turn":
         raise ModelResponseError("Model output incomplete or stopped unexpectedly", code="incomplete_model_output")
     raw = "".join(block.text for block in response.content if isinstance(getattr(block, "text", None), str))

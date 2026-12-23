@@ -9,7 +9,7 @@ from . import analyzer
 
 def failure_code(error):
     if isinstance(error, analyzer.ModelBudgetError):
-        return "model_budget"
+        return error.code if error.code.startswith("budget_") else "model_budget"
     if isinstance(error, analyzer.ModelRequestError):
         return "model_" + error.code
     if isinstance(error, analyzer.ModelResponseError):

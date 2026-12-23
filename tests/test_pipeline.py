@@ -128,6 +128,8 @@ class DurablePipelineTests(unittest.TestCase):
             result = self.run_once(enrich=True)
         self.assertEqual(result["sent"], 1)
         self.assertTrue(result["summary_error"])
+        step = next(s for s in result["stages"] if s["stage"] == "summaries")
+        self.assertEqual(step["code"], "budget_calls")
         self.assertEqual(self.sdk.return_value.create.call_count, 1)
         self.assertEqual(len(result["model_usage"]), 1)
 
