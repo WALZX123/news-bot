@@ -1,5 +1,6 @@
 """Topic HTTP contracts, evidence checks and export orchestration."""
 import asyncio
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -35,8 +36,21 @@ def build_router(connect, workspace, selected_articles, article):
         return TopicStore(connect, workspace())
 
     @router.get("/research")
-    def research_list():
-        return store().list_topics()
+    def research_list(limit: int | None = Query(None, ge=1, le=50),
+                      cursor: str = Query("", max_length=100),
+                      q: str = Query("", max_length=120), stage: str = Query("", max_length=20)):
+        before = None
+        if cursor:
+            stamp, _, identifier = cursor.rpartition("|")
+            try:
+                datetime.fromisoformat(stamp)
+            except ValueError:
+                raise HTTPException(422, "[research.cursor] 请从第一页重新查询。") from None
+            if not identifier.isdecimal() or not 0 < int(identifier) < 2**63 or limit is None:
+                raise HTTPException(422, "[research.cursor] 请从第一页重新查询。")
+            before = (stamp, int(identifier))
+        page = store().list_topics(limit, before, q, stage)
+        return page if limit is not None else page["topics"]
 
     def previous_evidence(repository, identifier, version):
         return {(entry["news_id"], entry["revision"]): entry["article"]

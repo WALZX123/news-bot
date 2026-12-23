@@ -18,17 +18,20 @@
 1. `workbench/src/research.tsx` 负责选题编辑、筛选焦点、保存与导出。`researchData.tsx` 管理历史、用量、事件三个独立查询及失败重试，切换查询时隔离旧结果。
 2. `workbench/backend/event_search.py` 按版本和关键词共享进行中的查询，最多 16 个不同任务，最多 2 个同时执行。取消一个等待者不会取消共享工作。变更新闻后调用 invalidate，退出时先 drain 再关库。标题分组规则属于 `src/related.py`。
 3. `workbench/backend/research.py` 定义选题输入、核验新闻版本和逐字证据，按需从服务注入的新闻读取函数加载新增材料。旧证据使用已保存的服务器快照。导出格式交给 `research_export.py`。
-4. `workbench/backend/research_store.py` 负责选题表、工作区隔离、快照解码与版本冲突。连接由调用方提供，存储层不处理 HTTP。数据库结构沿用原表，无需迁移。
+4. `workbench/backend/research_store.py` 负责选题表、工作区隔离、快照解码与版本冲突。连接由调用方提供，存储层不处理 HTTP。沿用原表，初始化时幂等创建 research_history 工作区与更新时间、编号联合索引。
+
+`TopicHistory.tsx` 管理历史筛选、防抖和翻页。GET /research 传 limit（1 至 50）返回 topics、next、skipped 和 invalid，后两项为本次扫描跳过的数量和前十个编号。游标按更新时间和编号倒序，继续查询时沿用相同条件。无 limit 时保留旧数组接口。关键词逐条匹配已解码字段，未命中可能扫描整个工作区。
 
 ## 定位规则
 
 | 错误码 | 核查位置与处理 |
 |---|---|
+| research.cursor | 游标无效，回第一页重新查询 |
 | research.busy | 事件请求已达容量，先等待现有检索结束 |
 | research.quote_mismatch / research.support_missing | 按新闻编号核对原句、待验证事实和核实状态 |
 | research.article_changed | 按新闻编号重新选稿并核对版本 |
 | research.conflict | 按选题编号检查多窗口覆盖，先导出未保存资料再刷新 |
-| research.snapshot_invalid | 按选题编号核查工作台 drafts.sqlite3 中的快照。损坏记录会使历史列表读取失败。保留原库，不自动删除或重写 |
+| research.snapshot_invalid | 按选题编号核查工作台 drafts.sqlite3 中的快照。历史列表跳过损坏记录，单条导出和修改仍拒绝读取。保留原库，不自动删除或重写 |
 
 ## 防止职责回流
 

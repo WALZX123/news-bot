@@ -138,7 +138,11 @@ async function verifyEvidence() {
   await sleep(600);
   await until("document.querySelector('.research section button.topic-link') && (document.querySelector('.research section button.topic-link').click(),true)");
   await until(claim+'?.value==="new facts"');
-  console.log('Filtered edit and hidden evidence save OK');
+  await until("Array.from(document.querySelectorAll('.research aside button')).some(b=>b.textContent==='下一页' && (b.click(),true))");
+  await until("document.body.innerText.includes('Archive-1') && document.body.innerText.includes('research.snapshot_invalid')");
+  await until("Array.from(document.querySelectorAll('.research aside button')).some(b=>b.textContent==='上一页' && (b.click(),true))");
+  await until("document.querySelector('.research section button.topic-link')?.textContent.includes('Fixture')");
+  console.log('Filtered edit, reload, pagination and damaged snapshot isolation OK');
 }
 
 async function verifyReading() {

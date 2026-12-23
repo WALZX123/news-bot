@@ -117,7 +117,20 @@ reports:
         topic = self.client.post("/research", json=body).json()
         with service.draft_db() as db:
             db.execute("UPDATE research SET payload=? WHERE id=?", ("private broken", topic["id"]))
-        for route in ("/research", f"/research/{topic['id']}/export/csv?version=1"):
+        good = self.client.post("/research", json=body).json()
+        page = self.client.get("/research?limit=10").json()
+        self.assertEqual(page["invalid"], [topic["id"]])
+        self.assertEqual(page["topics"], [good])
+        self.assertEqual(self.client.get("/research").json(), [good])
+        older = self.client.post("/research", json=body).json()
+        with service.draft_db() as db:
+            db.execute("UPDATE research SET updated='2000' WHERE id=?", (older["id"],))
+        first = self.client.get("/research?limit=1").json()
+        self.assertEqual(first["invalid"], [topic["id"]])
+        last = self.client.get("/research", params={"limit":1,"cursor":first["next"]}).json()
+        self.assertEqual(last["invalid"], [])
+        self.assertEqual(last["topics"][0]["id"], older["id"])
+        for route in (f"/research/{topic['id']}/export/csv?version=1",):
             response = self.client.get(route)
             self.assertEqual(response.status_code, 500)
             self.assertIn(f"research.snapshot_invalid #{topic['id']}", response.json()["detail"])
@@ -129,9 +142,34 @@ reports:
         topic["items"] = [{}]
         with service.draft_db() as db:
             db.execute("UPDATE research SET payload=? WHERE id=?", (json.dumps(topic), topic["id"]))
-        response = self.client.get("/research")
-        self.assertEqual(response.status_code, 500)
-        self.assertIn("research.snapshot_invalid", response.json()["detail"])
+        response = self.client.get("/research?limit=10")
+        self.assertEqual(response.json()["invalid"], [topic["id"]])
+
+    def test_invalid_unicode_does_not_break_history(self):
+        body = {"title":"ok","stage":"调查中","items":[]}
+        good = self.client.post("/research", json=body).json()
+        bad = self.client.post("/research", json=body).json()
+        bad["title"] = chr(0xd800)
+        with service.draft_db() as db:
+            db.execute("UPDATE research SET payload=? WHERE id=?", (json.dumps(bad), bad["id"]))
+        page = self.client.get("/research?limit=10").json()
+        self.assertEqual(page["topics"], [good])
+        self.assertEqual(page["invalid"], [bad["id"]])
+
+    def test_history_pages_and_search(self):
+        for title in ("first", "second", "third"):
+            self.client.post("/research", json={"title":title,"stage":"调查中","items":[]})
+        with service.draft_db() as db:
+            db.execute("UPDATE research SET updated='2026-01-01T00:00:00+00:00'")
+        first = self.client.get("/research?limit=2").json()
+        self.assertEqual([t["title"] for t in first["topics"]], ["third","second"])
+        last = self.client.get("/research", params={"limit":2,"cursor":first["next"]}).json()
+        self.assertEqual([t["title"] for t in last["topics"]], ["first"])
+        self.assertIsNone(last["next"])
+        self.assertEqual(self.client.get("/research?limit=1&q=FIRST").json()["topics"], last["topics"])
+        self.assertEqual(self.client.get("/research?limit=1&stage=已完成").json()["topics"], [])
+        self.assertEqual(self.client.get("/research?limit=51").status_code, 422)
+        self.assertEqual(self.client.get("/research?limit=2&cursor=bad|1").status_code, 422)
 
     def test_topic_revision_and_evidence(self):
         row = dict(id=12, title="厂区调整", summary="涉及 12 人", url="https://example.org/story",
@@ -144,6 +182,7 @@ reports:
             self.assertIn("research.quote_mismatch #12", rejected.json()["detail"])
             item["quote"] = "12 人"
             first = self.client.post("/research", json=body).json()
+            self.assertEqual(self.client.get("/research?limit=1&q=人数").json()["topics"], [first])
             body.update(id=first["id"], revision=first["revision"])
             row["summary"] = "new revision"
             self.assertEqual(self.client.post("/research", json=body).status_code, 200)

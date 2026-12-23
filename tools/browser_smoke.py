@@ -58,6 +58,15 @@ def check(cfg, root, chrome):
             time.sleep(.15)
         else:
             raise RuntimeError("Fixture gateway not ready")
+        import sqlite3
+        from contextlib import closing
+        with urllib.request.urlopen(addr + "/api/workspace", timeout=2) as response:
+            workspace = json.load(response)["id"]
+        with closing(sqlite3.connect(root / "workbench" / "drafts.sqlite3")) as db, db:
+            for i in range(21):
+                data = dict(title=f"Archive-{i}", stage="调查中", notes="", keyword="", items=[])
+                db.execute("INSERT INTO research(workspace,revision,updated,payload) VALUES(?,1,?,?)",
+                           (workspace, "2020-01-01T00:00:00+00:00", json.dumps(data) if i else "broken"))
         start(str(chrome), "--headless=new", "--no-first-run", "--disable-background-networking",
               "--remote-debugging-port=0", f"--user-data-dir={profile}", addr + "/#research")
         for _ in range(120):

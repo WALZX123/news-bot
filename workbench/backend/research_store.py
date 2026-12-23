@@ -9,6 +9,20 @@ def initialize(connection):
             updated TEXT NOT NULL, payload TEXT NOT NULL)""")
 
 
+    connection.execute("CREATE INDEX IF NOT EXISTS research_history ON research(workspace, updated DESC, id DESC)")
+
+
+def matches(data, needle):
+    if not needle or any(needle in data[k].casefold() for k in ("title", "keyword", "notes")):
+        return True
+    for entry in data["items"]:
+        if any(needle in entry[k].casefold() for k in ("origin", "source_type", "claim", "quote", "verdict")):
+            return True
+        if any(needle in entry["article"][k].casefold() for k in ("title", "summary", "source")):
+            return True
+    return False
+
+
 class TopicConflict(Exception):
     pass
 
@@ -45,6 +59,8 @@ def decode(row):
     try:
         data = json.loads(row["payload"])
         validate_snapshot(data)
+        # Escaped surrogates and non-finite numbers can break the entire HTTP response.
+        json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
         return data
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         raise InvalidSnapshot(row["id"]) from None
@@ -55,12 +71,35 @@ class TopicStore:
         self.connect = connect
         self.workspace = workspace
 
-    def list_topics(self):
+    def list_topics(self, limit, before, query, stage):
+        sql = "SELECT * FROM research WHERE workspace=?"
+        params = [self.workspace]
+        if before:
+            sql += " AND (updated,id)<(?,?)"
+            params.extend(before)
+        sql += " ORDER BY updated DESC,id DESC"
+        needle = query.strip().casefold()
+        topics, invalid = [], []
+        skipped = 0
+        cursor = previous = None
         with self.connect() as db:
-            rows = db.execute("SELECT * FROM research WHERE workspace=? ORDER BY updated DESC,id DESC",
-                              (self.workspace,))
-            return [dict(decode(row), id=row["id"], revision=row["revision"],
-                         updated=row["updated"]) for row in rows]
+            for row in db.execute(sql, params):
+                boundary = previous
+                previous = (row["updated"], row["id"])
+                try:
+                    data = decode(row)
+                except InvalidSnapshot:
+                    skipped += 1
+                    if len(invalid) < 10:
+                        invalid.append(row["id"])
+                    continue
+                if (stage and data["stage"] != stage) or not matches(data, needle):
+                    continue
+                if len(topics) == limit:
+                    cursor = f"{boundary[0]}|{boundary[1]}"
+                    break
+                topics.append(dict(data, id=row["id"], revision=row["revision"], updated=row["updated"]))
+        return {"topics": topics, "invalid": invalid, "skipped": skipped, "next": cursor}
 
     def persist_topic(self, identifier, revision, data):
         payload = json.dumps(data, ensure_ascii=False)
