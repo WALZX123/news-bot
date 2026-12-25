@@ -56,6 +56,9 @@ class Connection:
     def __init__(self, boundary, conn):
         self.boundary, self.conn, self.held = boundary, conn, set()
 
+    def start_transaction(self, *, isolation_level, consistent_snapshot, readonly):
+        self.conn.execute("BEGIN")
+
     def cursor(self, dictionary=False):
         return Cursor(self, self.conn.cursor(), dictionary)
 
@@ -150,6 +153,32 @@ class StorageTests(unittest.TestCase):
             with connection_cursor(conn, write=True):
                 self.fail('cursor creation should fail')
         self.assertTrue(conn.closed)
+
+    def test_period_sample_uses_one_connection_and_excludes_end(self):
+        for i in range(6):
+            self.store.save_news(f"https://example.org/{i}", str(i), "", "wire",
+                                 now=datetime(2026, 1, 1, i, tzinfo=timezone.utc))
+        start, end = datetime(2026, 1, 1), datetime(2026, 1, 1, 5)
+        with patch.object(self.store, "_factory", wraps=self.db.connect) as connect:
+            total, rows = self.store.period_sample(start, end, limit=3)
+            self.assertEqual(connect.call_count, 1)
+        self.assertEqual(total, 5)
+        self.assertEqual([r["title"] for r in rows], ["0","2","4"])
+        self.assertEqual(self.store.period_sample(start, end, minimum=10), (5, []))
+        self.assertEqual(self.store.count_news_for_period(start, end), 5)
+        self.assertEqual(self.store.get_news_for_period(start, end, limit=1)[0]["title"], "2")
+        self.assertEqual(self.store.get_unnotified_count(), 6)
+
+    def test_mixed_ingestion_rolls_back_and_preserves_sent(self):
+        from types import SimpleNamespace
+        def item(url):
+            return SimpleNamespace(url=url, title="new", summary="", source="wire", published_at=None)
+        self.store.save_news("old", "old", "", "wire", notified=True)
+        with self.assertRaises(ValueError):
+            self.store.ingest_news([item("ok"), item("x"*2049)])
+        self.assertEqual(self.store.filter_new_urls(["old","ok","ok"]), ["ok"])
+        self.assertEqual(self.store.ingest_news([item("old"),item("ok")]), 1)
+        self.assertEqual([r["url"] for r in self.store.get_pending_news()], ["ok"])
 
     def test_constructor_has_no_ddl_side_effects(self):
         with patch('src.storage.pooling.MySQLConnectionPool') as pool:

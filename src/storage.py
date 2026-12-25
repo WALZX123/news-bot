@@ -10,41 +10,15 @@ import re
 import uuid
 import threading
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import timedelta
 import mysql.connector
 from mysql.connector import pooling
 from .config import MySQLConfig
+from .storage_values import UTC, db_time, json_ready, utc  # compatibility exports
+from .news_store import NewsStore
+from .report_store import ReportStore
 
 logger = logging.getLogger('news_bot.storage')
-UTC = timezone.utc
-
-
-def utc(value=None):
-    if value is None:
-        return datetime.now(UTC)
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    if isinstance(value, date) and not isinstance(value, datetime):
-        value = datetime.combine(value, datetime.min.time())
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-
-
-def db_time(value=None):
-    return utc(value).replace(tzinfo=None)
-
-
-def json_ready(value):
-    if isinstance(value, datetime):
-        return utc(value).isoformat()
-    if isinstance(value, date):
-        return value.isoformat()
-    if isinstance(value, dict):
-        return {k: json_ready(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [json_ready(v) for v in value]
-    return value
-
-
 CREATE_TABLES_SQL = """
 CREATE TABLE IF NOT EXISTS news_items (
  id INT AUTO_INCREMENT PRIMARY KEY, url_hash VARCHAR(64) NOT NULL UNIQUE,
@@ -122,6 +96,8 @@ def connection_cursor(conn, dictionary=False, write=False):
 class Storage:
     def __init__(self, config: MySQLConfig, *, connection_factory=None):
         self.config = config
+        self.news = NewsStore(self.cursor)
+        self.reports = ReportStore(self.cursor)
         self._factory = connection_factory
         self._local = threading.local()
         self._lock_namespace = 'newsbot:' + hashlib.sha256(
@@ -139,8 +115,13 @@ class Storage:
         return self._factory() if self._factory else self._pool.get_connection()
 
     @contextmanager
-    def cursor(self, *, dictionary=False, write=False):
-        with connection_cursor(self._get_connection(), dictionary, write) as cur:
+    def cursor(self, *, dictionary=False, write=False, snapshot=False):
+        if snapshot and write:
+            raise ValueError("A snapshot is read-only")
+        conn = self._get_connection()
+        with connection_cursor(conn, dictionary, write) as cur:
+            if snapshot:
+                conn.start_transaction(isolation_level="REPEATABLE READ", consistent_snapshot=True, readonly=True)
             yield cur
 
     @classmethod
@@ -241,75 +222,43 @@ class Storage:
             raise RuntimeError('Pipeline lock ownership was lost')
 
     def save_news(self, url, title, summary, source, published_at=None, notified=False, *, now=None):
-        if not isinstance(url,str) or len(url)>2048 or not isinstance(source,str) or len(source)>128:
-            raise ValueError('News URL/source exceeds storage limits')
-        with self.cursor(write=True) as cur:
-            cur.execute('INSERT INTO news_items '
-                '(url_hash,url,title,summary,source,published_at,notified,processing_state,created_at) '
-                'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE url_hash=url_hash',
-                (hashlib.sha256(url.encode()).hexdigest(), url, title[:512], summary, source[:128],
-                 db_time(published_at) if published_at else None, int(notified),
-                 'sent' if notified else 'pending', db_time(now)))
-            return cur.rowcount == 1
+        return self.news.save_news(url, title, summary, source, published_at, notified, now=now)
 
     def ingest_news(self, items, *, now=None):
-        inserted = 0
-        with self.cursor(write=True) as cur:
-            for item in items:
-                if len(item.url)>2048 or len(item.source)>128:
-                    raise ValueError('News URL/source exceeds storage limits')
-                cur.execute('INSERT INTO news_items '
-                    '(url_hash,url,title,summary,source,published_at,notified,processing_state,created_at) '
-                    "VALUES (%s,%s,%s,%s,%s,%s,0,'pending',%s) ON DUPLICATE KEY UPDATE url_hash=url_hash",
-                    (hashlib.sha256(item.url.encode()).hexdigest(), item.url, item.title[:512],
-                     item.summary, item.source[:128], db_time(item.published_at) if item.published_at else None,
-                     db_time(now)))
-                inserted += int(cur.rowcount == 1)
-        return inserted
+        return self.news.ingest_news(items, now=now)
 
     def filter_new_urls(self, urls):
-        urls = list(dict.fromkeys(urls))
-        if not urls:
-            return []
-        existing = set()
-        with self.cursor(dictionary=True) as cur:
-            for offset in range(0, len(urls), 500):
-                hashes = [hashlib.sha256(u.encode()).hexdigest() for u in urls[offset:offset+500]]
-                cur.execute('SELECT url_hash FROM news_items WHERE url_hash IN (' +
-                            ','.join(['%s'] * len(hashes)) + ')', hashes)
-                existing.update(r['url_hash'] for r in cur.fetchall())
-        return [u for u in urls if hashlib.sha256(u.encode()).hexdigest() not in existing]
+        return self.news.filter_new_urls(urls)
 
     def is_duplicate(self, url):
-        return not self.filter_new_urls([url])
+        return self.news.is_duplicate(url)
 
     def get_pending_news(self, limit=1000):
-        with self.cursor(dictionary=True) as cur:
-            cur.execute("SELECT * FROM news_items WHERE processing_state='pending' ORDER BY id LIMIT %s",
-                        (min(max(int(limit), 1), 1000),))
-            rows = cur.fetchall()
-            if limit != 1000 or len(rows) < 1000:
-                return rows
-            cur.execute("SELECT * FROM news_items WHERE processing_state='pending' ORDER BY id DESC LIMIT 500")
-            return rows[:500] + list(reversed(cur.fetchall()))
+        return self.news.get_pending_news(limit)
 
     def skip_news(self, ids, reason):
-        if ids:
-            with self.cursor(write=True) as cur:
-                cur.execute("UPDATE news_items SET processing_state='skipped',skip_reason=%s "
-                            "WHERE processing_state='pending' AND id IN (" + ','.join(['%s'] * len(ids)) + ')',
-                            [reason[:64]] + list(ids))
+        return self.news.skip_news(ids, reason)
 
     def get_batched_titles(self):
-        with self.cursor(dictionary=True) as cur:
-            cur.execute("SELECT title FROM news_items WHERE processing_state='batched'")
-            return [row["title"] for row in cur.fetchall()]
+        return self.news.get_batched_titles()
 
     def get_recent_sent_titles(self, now=None):
-        with self.cursor(dictionary=True) as cur:
-            cur.execute("SELECT title FROM news_items WHERE processing_state='sent' AND created_at >= %s",
-                        (db_time(utc(now)-timedelta(days=7)),))
-            return [row['title'] for row in cur.fetchall()]
+        return self.news.get_recent_sent_titles(now)
+
+    def get_unnotified_count(self):
+        return self.news.get_unnotified_count()
+
+    def get_first_news_time(self):
+        return self.news.get_first_news_time()
+
+    def period_sample(self, start_date, end_date, limit=2000, *, minimum=0):
+        return self.news.period_sample(start_date, end_date, limit, minimum=minimum)
+
+    def count_news_for_period(self, start_date, end_date):
+        return self.news.count_news_for_period(start_date, end_date)
+
+    def get_news_for_period(self, start_date, end_date, limit=2000):
+        return self.news.get_news_for_period(start_date, end_date, limit)
 
     def create_batch(self, ids, now=None, *, manual_id=None, analysis=None, selection=None):
         batch = manual_id or str(uuid.uuid4())
@@ -494,104 +443,29 @@ class Storage:
             row = cur.fetchone()
             return row[0] if row else ''
 
-    def get_unnotified_count(self):
-        with self.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM news_items WHERE processing_state IN ('pending','batched')")
-            return cur.fetchone()[0]
-
     def mark_all_notified(self):
         raise RuntimeError('Bulk acknowledgement removed; acknowledge an explicit delivery batch')
 
-    def get_news_for_period(self, start_date, end_date, limit=2000):
-        start, end = db_time(start_date), db_time(end_date)
-        count = self.count_news_for_period(start, end)
-        limit = min(max(1, int(limit)), 2000)
-        with self.cursor(dictionary=True) as cur:
-            sql = ('SELECT id,title,url,summary,source,published_at,created_at FROM news_items '
-                   'WHERE COALESCE(published_at,created_at)>=%s AND COALESCE(published_at,created_at)<%s '
-                   'ORDER BY COALESCE(published_at,created_at),id')
-            if count <= limit:
-                cur.execute(sql + ' LIMIT %s', (start, end, limit))
-                return json_ready(cur.fetchall())
-            positions = [1+round(i*(count-1)/(limit-1)) for i in range(limit)] if limit>1 else [1+count//2]
-            cur.execute('SELECT id,title,url,summary,source,published_at,created_at FROM '
-                        '(SELECT id,title,url,summary,source,published_at,created_at, '
-                        'ROW_NUMBER() OVER (ORDER BY COALESCE(published_at,created_at),id) AS rownum '
-                        'FROM news_items WHERE COALESCE(published_at,created_at)>=%s '
-                        'AND COALESCE(published_at,created_at)<%s) AS numbered '
-                        'WHERE rownum IN (' + ','.join(['%s']*len(positions)) + ') ORDER BY rownum',
-                        [start,end]+positions)
-            return json_ready(cur.fetchall())
-
-    def count_news_for_period(self, start_date, end_date):
-        with self.cursor() as cur:
-            cur.execute('SELECT COUNT(*) FROM news_items WHERE COALESCE(published_at,created_at)>=%s '
-                        'AND COALESCE(published_at,created_at)<%s', (db_time(start_date), db_time(end_date)))
-            return cur.fetchone()[0]
-
     def get_last_report_date(self, report_type):
-        with self.cursor() as cur:
-            cur.execute("SELECT MAX(period_end) FROM report_periods WHERE report_type=%s AND status='succeeded'", (report_type,))
-            row = cur.fetchone()
-            return row[0] if row else None
-
-    def get_first_news_time(self):
-        with self.cursor() as cur:
-            cur.execute('SELECT MIN(COALESCE(published_at,created_at)) FROM news_items')
-            row = cur.fetchone()
-            return utc(row[0]) if row and row[0] is not None else None
+        return self.reports.get_last_report_date(report_type)
 
     def get_completed_report_periods(self, report_type):
-        with self.cursor() as cur:
-            cur.execute("SELECT period_start,period_end FROM report_periods "
-                        "WHERE report_type=%s AND status='succeeded'", (report_type,))
-            return {(date.fromisoformat(str(a)), date.fromisoformat(str(b))) for a,b in cur.fetchall()}
+        return self.reports.get_completed_report_periods(report_type)
+
+    def available_period(self, report_type, start, end, now, lease_seconds):
+        return self.reports.available_period(report_type, start, end, now, lease_seconds)
 
     def get_report_period(self, report_type, start, end):
-        with self.cursor(dictionary=True) as cur:
-            cur.execute("SELECT status,error_code,report_id FROM report_periods WHERE report_type=%s "
-                        "AND period_start=%s AND period_end=%s", (report_type, start, end))
-            return cur.fetchone()
+        return self.reports.get_report_period(report_type, start, end)
 
     def claim_report(self, report_type, start, end, now=None, *, lease_seconds=300):
-        with self.cursor(write=True) as cur:
-            cur.execute('INSERT IGNORE INTO report_periods '
-                        '(report_type,period_start,period_end,status,updated_at) VALUES (%s,%s,%s,%s,%s)',
-                        (report_type, start, end, 'generating', db_time(now)))
-            if cur.rowcount == 1:
-                return True
-            cur.execute('SELECT status,updated_at FROM report_periods WHERE report_type=%s AND period_start=%s AND period_end=%s',
-                        (report_type, start, end))
-            row = cur.fetchone()
-            if row and row[0]=='succeeded':
-                return False
-            if row and row[0]=='generating' and utc(row[1])>=utc(now)-timedelta(seconds=lease_seconds):
-                return False
-            cur.execute("UPDATE report_periods SET status='generating',error_code='',updated_at=%s WHERE report_type=%s "
-                        'AND period_start=%s AND period_end=%s', (db_time(now), report_type, start, end))
-            return True
+        return self.reports.claim_report(report_type, start, end, now, lease_seconds=lease_seconds)
 
     def fail_report(self, report_type, start, end, now=None, *, error_code='report_failed'):
-        with self.cursor(write=True) as cur:
-            cur.execute("UPDATE report_periods SET status='failed',error_code=%s,updated_at=%s "
-                        "WHERE report_type=%s AND period_start=%s AND period_end=%s AND status='generating'",
-                        (error_code[:64], db_time(now), report_type, start, end))
+        return self.reports.fail_report(report_type, start, end, now, error_code=error_code)
 
     def save_report(self, report_type, period_start, period_end, title, content, news_count, *, now=None):
-        with self.cursor(write=True) as cur:
-            cur.execute('SELECT status FROM report_periods WHERE report_type=%s AND period_start=%s AND period_end=%s FOR UPDATE',
-                        (report_type,period_start,period_end))
-            current=cur.fetchone()
-            if not current or current[0]!='generating':
-                raise RuntimeError('Report period is no longer eligible for completion')
-            cur.execute('INSERT INTO reports (report_type,period_start,period_end,title,content,news_count,created_at) '
-                        'VALUES (%s,%s,%s,%s,%s,%s,%s)',
-                        (report_type, period_start, period_end, title[:256], content, news_count, db_time(now)))
-            report_id = cur.lastrowid
-            cur.execute("UPDATE report_periods SET status='succeeded',report_id=%s,error_code='',updated_at=%s "
-                        'WHERE report_type=%s AND period_start=%s AND period_end=%s',
-                        (report_id, db_time(now), report_type, period_start, period_end))
-        return report_id
+        return self.reports.save_report(report_type, period_start, period_end, title, content, news_count, now=now)
 
     def cleanup_old(self, days=400, *, now=None):
         if days<400:

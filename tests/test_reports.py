@@ -22,6 +22,19 @@ class CalendarPeriodTests(unittest.TestCase):
 
 
 class ReportWorkflowTests(unittest.TestCase):
+    def test_active_lease_skips_sampling(self):
+        db = DatabaseBoundary()
+        self.addCleanup(db.close)
+        store = db.store()
+        clock = datetime(2026, 11, 2, tzinfo=timezone.utc)
+        store.save_news("https://example.org/one", "one", "", "wire", now=datetime(2026, 10, 15))
+        store.claim_report("monthly", date(2026,10,1), date(2026,11,1), clock)
+        cfg = AppConfig(reports=ReportConfig(False, True, False, False))
+        with patch.object(store, "period_sample") as sample:
+            result = reports.run_reports(cfg, store, clock)
+            sample.assert_not_called()
+            self.assertEqual(result["errors"], 0)
+
     def test_report_limits_surplus_events_and_keeps_verifiable_references(self):
         output = {"title": "", "summary": "Fixture", "outlook": "", "data_summary": "", "domain_analysis": {},
                   "top_events": [{"rank": index, "event": f"Event {index}", "significance": "Evidence",

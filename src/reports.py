@@ -77,17 +77,20 @@ def _period_job(config, storage, kind, start, end, clock, earliest):
     claimed = False
     phase = "read"
     try:
-        total = storage.count_news_for_period(lower, upper)
+        lease = config.ai.total_timeout_seconds + 30
+        previous = storage.available_period(kind, start, end, clock, lease)
+        if previous is None:
+            return dict(result, status="skipped", code="report_claimed")
+        total, sample = storage.period_sample(lower, upper, minimum=10)
         result["available_news"] = total
         if total < 10:
             return dict(result, status="insufficient", code="insufficient_material")
         storage.assert_pipeline_lock("reports")
-        previous = storage.get_report_period(kind, start, end)
         compact_retry = previous and previous["status"] == "failed" and previous["error_code"] in FORMAT_FAILURES
-        claimed = storage.claim_report(kind, start, end, clock, lease_seconds=config.ai.total_timeout_seconds + 30)
+        claimed = storage.claim_report(kind, start, end, clock, lease_seconds=lease)
         if not claimed:
             return dict(result, status="skipped", code="report_claimed")
-        rows, invalid = validate_records(storage.get_news_for_period(lower, upper))
+        rows, invalid = validate_records(sample)
         if len(rows) < 10:
             storage.fail_report(kind, start, end, clock, error_code="insufficient_material")
             return dict(result, status="insufficient", code="insufficient_material")

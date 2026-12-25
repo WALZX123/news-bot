@@ -1,7 +1,7 @@
 """Exercise production SQL and snapshot restore in a disposable loopback MySQL 8 instance."""
 import argparse
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import secrets
 import socket
@@ -40,7 +40,37 @@ def verify(cfg, root):
     restored = Storage(replace(cfg, database="restored_fixture")).get_batch(batch["id"])
     assert restored["status"] == "analysis_failed" and restored["items"][0]["title"] == "Fixture"
     assert restored["selection"] == batch["selection"]
+    verify_report_storage(Storage(replace(cfg, database="restored_fixture")))
     print("MySQL isolated restore OK", result)
+
+
+def verify_report_storage(store):
+    from types import SimpleNamespace
+
+    start = datetime(2001, 1, 1, tzinfo=timezone.utc)
+    end = start + timedelta(days=7)
+    items = [SimpleNamespace(url=f"https://example.org/report/{i}", title=str(i),
+                             source="fixture", published_at=start+timedelta(days=i), summary="")
+             for i in range(8)]
+    assert store.ingest_news(items) == 8
+    assert store.ingest_news(items) == 0
+    total, rows = store.period_sample(start, end, limit=3)
+    assert total == 7 and [r["title"] for r in rows] == ["0", "3", "6"]
+    period = ("weekly", start.date(), end.date())
+    assert store.claim_report(*period)
+    assert not store.claim_report(*period)
+    report_id = store.save_report(*period, "fixture", "{}", total)
+    assert store.get_report_period(*period)["report_id"] == report_id
+    assert not store.claim_report(*period)
+    assert store.get_unnotified_count() == 9
+    with store.cursor(snapshot=True) as reader:
+        reader.execute("SELECT COUNT(*) FROM news_items")
+        before = reader.fetchone()[0]
+        assert store.save_news("https://example.org/concurrent", "new", "", "fixture", now=start)
+        reader.execute("SELECT COUNT(*) FROM news_items")
+        assert reader.fetchone()[0] == before
+    assert store.count_news_for_period(start, end) == total + 1
+    print("MySQL ingestion, concurrent snapshot, period sample, report lease and completion OK")
 
 
 def main():
