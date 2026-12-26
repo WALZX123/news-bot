@@ -80,6 +80,19 @@ reports:
         stack.enter_context(patch.object(service, "runtime", directory / "workbench"))
         self.client = stack.enter_context(TestClient(service.app, headers={"X-Workbench-Key": "fixture-internal"}))
 
+    def test_content_delete_requires_current_version(self):
+        path = "/news/1/content"
+        headers = {"X-News-Workspace": self.client.get("/workspace").json()["id"]}
+        with patch.object(service, "selected_articles", return_value=[{}]), \
+                patch.object(service.article_content, "expire", side_effect=[False, True]) as expire:
+            for payload in ({}, {"version": "invalid"}):
+                self.assertEqual(self.client.request("DELETE", path, headers=headers, json=payload).status_code, 422)
+            expire.assert_not_called()
+            for version, expected in (("a"*64, 409), ("b"*64, 200)):
+                result = self.client.request("DELETE", path, headers=headers, json={"version": version})
+                self.assertEqual(result.status_code, expected)
+                self.assertEqual(expire.call_args.args[-1], version)
+
     def test_workspace_change_rejects_stale_reading_mark(self):
         workspace = self.client.get("/workspace").json()["id"]
         payload = {"ids": [1], "field": "seen", "value": True}

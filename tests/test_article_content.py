@@ -40,6 +40,14 @@ class ContentTest(unittest.TestCase):
             source.local_body = False
             self.assertIsNone(lookup(cfg, row))
             source.local_body = True
-            self.assertTrue(expire(cfg, row))
+            version = lookup(cfg, row)["version"]
+            updated = [(source, url, "story", ("content", "longer revision", False))]
+            self.assertEqual(supplement(cfg, storage, updated), 1)
+            self.assertFalse(expire(cfg, row, version))
+            current = lookup(cfg, row)
+            self.assertEqual(current["text"], "longer revision")
+            self.assertNotEqual(version, current["version"])
+            self.assertTrue(expire(cfg, row, current["version"]))
+            self.assertFalse(expire(cfg, row, current["version"]))
             self.assertEqual(supplement(cfg, storage, candidates), 0)
             self.assertIsNone(lookup(cfg, row))

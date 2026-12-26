@@ -98,26 +98,35 @@ def supplement(cfg, storage, candidates):
         return db.total_changes
 
 
+def _snapshot(db, key, row):
+    result = db.execute("SELECT kind,body,truncated,saved FROM contents WHERE key=?", (key,)).fetchone()
+    if not result or len(result[1]) <= len(row["summary"] or ""):
+        return None
+    version = sha256(json.dumps([key, *result], ensure_ascii=False).encode()).hexdigest()
+    return dict(kind=result[0], text=result[1], truncated=bool(result[2]), saved=result[3], version=version)
+
+
 def lookup(cfg, row):
     feed = next((s for s in cfg.rss_sources if s.name == row["source"] and s.local_body), None)
     path = _path(cfg)
     if not feed or not path.exists():
         return None
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
-        result = db.execute("SELECT kind,body,truncated,saved FROM contents WHERE key=?",
-                            (_key(cfg,feed,row["url"],row["title"]),)).fetchone()
-    if result and len(result[1]) > len(row["summary"] or ""):
-        return dict(kind=result[0], text=result[1], truncated=bool(result[2]), saved=result[3])
-    return None
+        return _snapshot(db, _key(cfg, feed, row["url"], row["title"]), row)
 
-def expire(cfg, row):
+
+def expire(cfg, row, version):
     """Remove the cached copy and prevent the same item being imported again."""
     path = _path(cfg)
-    feed = next((s for s in cfg.rss_sources if s.name == row["source"]), None)
+    feed = next((s for s in cfg.rss_sources if s.name == row["source"] and s.local_body), None)
     if not feed or not path.exists():
         return False
     key = _key(cfg, feed, row["url"], row["title"])
     with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        current = _snapshot(db, key, row)
+        if not current or current["version"] != version:
+            return False
         db.execute("CREATE TABLE IF NOT EXISTS expired (key TEXT PRIMARY KEY)")
         db.execute("INSERT OR IGNORE INTO expired VALUES (?)", (key,))
         return bool(db.execute("DELETE FROM contents WHERE key=?", (key,)).rowcount)

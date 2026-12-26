@@ -25,7 +25,7 @@ def check(cfg, root, chrome):
     archive = root / "fixture.xml"
     archive.write_text('<rss version="2.0"><channel><item><title>Fixture</title>'
                        '<link>https://example.org/fixture</link><description>'
-                       + "Historical paragraph " * 60 + '</description></item></channel></rss>',
+                       + "<![CDATA[<p>" + "Historical paragraph " * 60 + "</p><p>Second evidence</p>]]>" + '</description></item></channel></rss>',
                        encoding="utf-8")
     assert import_feed(settings, store, "wire", archive) == 1
     assert import_feed(settings, store, "wire", archive) == 0

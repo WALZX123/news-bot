@@ -13,6 +13,10 @@
 | 工作台 | `workbench/server.ts` 管同源网关与白名单，`backend/service.py` 管应用生命周期、授权、连接和路由组装 | 接口路径、授权、工作区、超时、释放 |
 | 工作台页面 | `workbench/src/main.tsx` 组装页面，领域交互放到对应页面文件 | 路由、加载失败、重试、窄屏和键盘 |
 
+## 本地正文版本
+
+ArticleContent.tsx 只在浏览器中筛选段落。src/article_content.py 按缓存键、正文类型、文本、截断状态及保存时间生成 SHA-256 版本。DELETE /news/{id}/content 的 JSON 必须携带 version，缺失或格式错误返回 422。SQLite 在 BEGIN IMMEDIATE 后重新比对版本，再写失效标记并删除。版本不匹配或不可用返回 409，不写标记。
+
 ## 事件与选题
 
 1. `workbench/src/research.tsx` 负责选题编辑、筛选焦点、保存与导出。`researchData.tsx` 管理历史、用量、事件三个独立查询及失败重试，切换查询时隔离旧结果。

@@ -16,7 +16,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from pymysql.err import MySQLError
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -321,9 +321,11 @@ async def news_content(article_id: int):
 
 
 @app.delete("/news/{article_id}/content", dependencies=[Depends(authorize)])
-async def expire_content(article_id: int):
+async def expire_content(article_id: int, version: str = Body(..., embed=True, pattern=r"^[0-9a-f]{64}$")):
     row, = await selected_articles([article_id])
-    return {"removed": await asyncio.to_thread(article_content.expire, await editorial_config(), row)}
+    if not await asyncio.to_thread(article_content.expire, await editorial_config(), row, version):
+        raise HTTPException(409, "本地正文已变化或不可用，请重新读取后核对。")
+    return {"removed": True}
 
 
 @app.get("/news/{article_id}/related", dependencies=[Depends(authorize)])

@@ -167,6 +167,16 @@ async function verifyReading() {
   await until("document.querySelector('.reader-preview')?.innerText.includes('标为未读')");
   await until("document.querySelector('.reader-preview .article-summary')?.textContent.length>500");
   await checkText('.reader-preview .article-summary');
+  await until("document.querySelector('.reader-preview details code')?.textContent.length===64");
+  await send('Runtime.evaluate',{expression:`(() => {
+    const input=document.querySelector('.reader-preview [aria-label="查找正文段落"]');
+    const sample='second evidence';
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,sample);
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`});
+  await until("document.querySelector('.reader-preview .article-summary')?.textContent.trim()==='第 2 段 Second evidence' && document.querySelector('.reader-preview .article-content [role=status]').textContent==='匹配 1 / 2 段'");
+  await until("document.querySelector('.reader-preview .article-content input + button')?.click() || !document.querySelector('.reader-preview .article-content input').value");
+  await until("document.querySelector('.reader-preview .article-summary')?.textContent.length>500");
   await until("document.querySelector('.reader-preview button[aria-pressed=false]') && (document.querySelector('.reader-preview button[aria-pressed=false]').click(),true)");
   await until("getComputedStyle(document.querySelector('.reader-preview .article-summary')).fontSize==='20px'");
   await until("document.querySelector('.reader-grid .icon-button:enabled') && (document.querySelector('.reader-grid .icon-button').click(),true)");
