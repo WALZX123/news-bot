@@ -315,8 +315,10 @@ async def news(favorites: bool = False, unread: bool = False, q: str = Query("",
 
 
 @app.get("/news/{article_id}/content", dependencies=[Depends(authorize)])
-async def news_content(article_id: int):
+async def news_content(article_id: int, expected: str | None = Query(None, pattern=r"^[0-9a-f]{64}$")):
     row, = await selected_articles([article_id])
+    if expected is not None and revision(row) != expected:
+        raise HTTPException(409, "当前新闻与选题保存的版本不同，请回到新闻库核对。")
     return await asyncio.to_thread(article_content.lookup, await editorial_config(), row)
 
 

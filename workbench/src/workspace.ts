@@ -10,6 +10,10 @@ export async function connectWorkspace() {
   workspace = id;
 }
 
+export function articleReferenceKey(id:number) {
+  return 'news-paragraph:' + workspace + ':' + id;
+}
+
 export function workspaceFetch(url: string, options?: RequestInit) {
   const headers = new Headers(options?.headers);
   headers.set('X-News-Workspace', workspace);

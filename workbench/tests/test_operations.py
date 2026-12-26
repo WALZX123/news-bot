@@ -80,6 +80,17 @@ reports:
         stack.enter_context(patch.object(service, "runtime", directory / "workbench"))
         self.client = stack.enter_context(TestClient(service.app, headers={"X-Workbench-Key": "fixture-internal"}))
 
+    def test_topic_body_rejects_changed_news(self):
+        headers = {"X-News-Workspace": self.client.get("/workspace").json()["id"]}
+        with patch.object(service, "selected_articles", return_value=[{}]), \
+                patch.object(service, "revision", return_value="a"*64), \
+                patch.object(service.article_content, "lookup", return_value=None) as lookup:
+            path = "/news/1/content?expected="
+            self.assertEqual(self.client.get(path+"b"*64, headers=headers).status_code, 409)
+            lookup.assert_not_called()
+            self.assertEqual(self.client.get(path+"a"*64, headers=headers).status_code, 200)
+            lookup.assert_called_once()
+
     def test_content_delete_requires_current_version(self):
         path = "/news/1/content"
         headers = {"X-News-Workspace": self.client.get("/workspace").json()["id"]}

@@ -1,3 +1,4 @@
+import { ArticleContent } from './ArticleContent';
 import { TopicHistory } from './TopicHistory';
 import { matchesEvidence, QueryNotice, useResearchQuery } from './researchData';
 import type { Story, Entry, Topic, Usage, Request } from './researchData';
@@ -146,6 +147,7 @@ export function Research({request,selected,version}:{request:Request;selected:St
           <small>{date(i.article)} · {i.article.source}</small>
           <h3>{i.article.url?<a href={i.article.url} target="_blank" rel="noreferrer">{i.article.title}</a>:i.article.title}</h3>
           <p>{i.article.summary}</p>
+          <LocalEvidence key={i.article.revision} article={i.article}/>
           <small>新闻 #{i.article.id} · 版本 {i.article.revision}</small>
           <select aria-label="材料类型" value={i.source_type} onChange={e=>update(i,{source_type:e.target.value})}>{['未知','原始文件','原创报道','转载','评论'].map(s=><option key={s}>{s}</option>)}</select>
           <input placeholder="原始出处（机构、文号或原始链接）" aria-label="原始出处" maxLength={240} value={i.origin} onChange={e=>update(i,{origin:e.target.value})}/>
@@ -157,4 +159,12 @@ export function Research({request,selected,version}:{request:Request;selected:St
       </fieldset>
     </div>
   </div>;
+}
+
+function LocalEvidence({article}:{article:Story}) {
+  const [open,setOpen] = useState(false);
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>核对当前本地正文与段落引用（不随选题导出）</summary>
+    {open && <ArticleContent id={article.id} expected={article.revision} summary=""/>}
+  </details>;
 }

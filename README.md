@@ -167,6 +167,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bot.ps1 --check-db
 
 在项目根目录运行 `.venv/Scripts/python.exe -B tools/backfill_content.py` 可离线核查本地库。清单写入 `runtime/content-history-*.csv`，只列 ID、摘录字符数和状态。missing 表示缺少摘录，at_limit 表示恰好 500 字符，excerpt 表示其他摘录，supplemented 表示有更长的订阅文本可读。
 
+本地正文可选择一个段落作为本机引用，在选题材料下展开核对。引用只保存在当前浏览器，不随选题导出。
+
 阅读页支持按关键词查找本地 RSS 长文本，保留原段号。展开本地版本可核对版本标识。清除时若版本已变化，请重新读取并核对。
 
 仅对已确认许可本地保存的来源，在 config.yaml 对应条目的 name、url 同级设置 `local_body: true`。常规更新复用每路前 10 条订阅内容，匹配旧记录时不受选稿日期限制。已有该来源的本地 RSS/Atom 文件时，可在上述核查命令后追加 `--source "来源名" --feed "文件路径"`。请先核对文件来源。补齐仅匹配来源、规范化网址和入库标题一致的记录，不新增新闻、不重排队、不改原摘录。

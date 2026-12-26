@@ -123,6 +123,10 @@ async function verifyEvidence() {
     await until(term==='no-match-xyz' ? "!document.querySelector('.research article')" :
       "document.querySelector('.research article')?.innerText.includes('Fixture')");
   }
+  await until("document.querySelector('.research article details summary') && (document.querySelector('.research article details summary').click(),true)");
+  await until("document.querySelector('.research article .article-summary')?.textContent.includes('Second evidence')");
+  await until("!document.querySelector('.research article .article-content').innerText.includes('清除本地正文')");
+  await until("(document.querySelector('.research article details summary').click(),true)");
   const claim = `document.querySelector('[aria-label="事实"]')`;
   const search = `document.querySelector('[aria-label="筛选选题证据"]')`;
   await until('('+claim+'.focus(),true)');
@@ -175,8 +179,31 @@ async function verifyReading() {
     input.dispatchEvent(new Event('input',{bubbles:true}));
   })()`});
   await until("document.querySelector('.reader-preview .article-summary')?.textContent.trim()==='第 2 段 Second evidence' && document.querySelector('.reader-preview .article-content [role=status]').textContent==='匹配 1 / 2 段'");
-  await until("document.querySelector('.reader-preview .article-content input + button')?.click() || !document.querySelector('.reader-preview .article-content input').value");
-  await until("document.querySelector('.reader-preview .article-summary')?.textContent.length>500");
+  const clickReader = label => until(`(() => {
+    const button = [...document.querySelectorAll('.reader-preview .article-content button')]
+      .find(node=>node.textContent===${JSON.stringify(label)});
+    if (!button) return false;
+    button.click(); return true;
+  })()`);
+  await clickReader('选择引用段落');
+  await clickReader('引用第 2 段');
+  await until("document.querySelector('.reader-preview .paragraph-reference blockquote')?.textContent==='Second evidence'");
+  await send('Runtime.evaluate',{expression:`(() => {
+    const key=Object.keys(localStorage).find(k=>k.startsWith('news-paragraph:'));
+    const saved=JSON.parse(localStorage.getItem(key));
+    if (saved.number!==2 || saved.version.length!==64 || Object.keys(saved).length!==2) return;
+    localStorage.setItem(key,JSON.stringify({number:2,version:'0'.repeat(64)}));
+    window.dispatchEvent(new Event('storage'));
+  })()`});
+  await until("document.querySelector('.reader-preview .paragraph-reference')?.innerText.includes('正文版本已变化') && !document.querySelector('.paragraph-reference blockquote')");
+  await send('Runtime.evaluate',{expression:`(() => {
+    const key=Object.keys(localStorage).find(k=>k.startsWith('news-paragraph:'));
+    const channel=new BroadcastChannel(key+':expired');
+    channel.postMessage('expired'); channel.close();
+  })()`});
+  await until("document.querySelector('.reader-preview .paragraph-reference')?.innerText.includes('正文不可用') && !document.querySelector('.reader-preview .article-content input')");
+  await clickReader('移除引用');
+  await until("!document.querySelector('.reader-preview .paragraph-reference')");
   await until("document.querySelector('.reader-preview button[aria-pressed=false]') && (document.querySelector('.reader-preview button[aria-pressed=false]').click(),true)");
   await until("getComputedStyle(document.querySelector('.reader-preview .article-summary')).fontSize==='20px'");
   await until("document.querySelector('.reader-grid .icon-button:enabled') && (document.querySelector('.reader-grid .icon-button').click(),true)");
