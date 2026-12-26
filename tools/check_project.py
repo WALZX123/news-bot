@@ -61,8 +61,9 @@ def dependency_errors(path, tree):
     """Check direct Python imports without executing application code."""
     if path.parts[0] == "src":
         forbidden = {"workbench", "web"}
-        if path.name in {"news_store.py", "report_store.py", "storage_values.py"}:
-            forbidden.update({"src.storage", "src.news_store", "src.report_store"})
+        stores = {"news_store", "report_store", "delivery_store", "job_store"}
+        if path.stem in stores | {"storage_values"}:
+            forbidden.update("src." + name for name in stores | {"storage"})
     elif path.parts[:2] == ("workbench", "backend") and path.name != "service.py":
         forbidden = {"workbench.backend.service"}
         if path.name == "research_store.py":

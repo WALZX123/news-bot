@@ -4,6 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from flask import Blueprint, current_app, jsonify, request
+from src.job_store import InactiveJob
 from web.auth import get_config, get_storage, login_required
 
 logger = logging.getLogger("news_bot.web")
@@ -17,6 +18,9 @@ def _heartbeat(storage, job_id, stop):
     while not stop.wait(JOB_HEARTBEAT_SECONDS):
         try:
             storage.update_job(job_id, "running", {"message": "任务正在执行。"})
+        except InactiveJob:
+            logger.warning("job.inactive: stopped heartbeat for %s", job_id)
+            return
         except Exception as error:
             logger.error("Web job heartbeat failed (%s)", type(error).__name__)
 

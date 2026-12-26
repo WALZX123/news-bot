@@ -9,6 +9,8 @@ from tools.check_project import dependency_errors
 class ArchitectureTests(unittest.TestCase):
     def test_reverse_imports_report_the_source_line(self):
         for path, statement in [
+            ("src/job_store.py", "from .delivery_store import DeliveryStore"),
+            ("src/delivery_store.py", "from .storage import Storage"),
             ("src/news_store.py", "from .storage import Storage"),
             ("src/report_store.py", "from src.news_store import NewsStore"),
             ("src/storage_values.py", "from . import report_store"),

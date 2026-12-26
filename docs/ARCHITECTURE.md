@@ -9,7 +9,7 @@
 | 调度、心跳 | `src/automation.py` 管理运行锁、任务状态与时间，`workbench/src/operations.tsx` 展示 | 运行锁、时间损坏、有效心跳保留 |
 | 来源抓取 | `src/fetcher.py` 执行采集，`rss_policy.py` 及 `url_safety.py` 约束访问 | 站点权限、主机间隔、冷却和超时 |
 | 分析与用量 | `src/analyzer.py` 组装分析，`model_api.py` 处理模型请求，`usage.py` 管理预算记录 | 模型异常、预算耗尽、缓存复用 |
-| 投递 | `src/pipeline.py` 编排任务，`storage.py` 保存处理状态，`sender.py` 解释回执 | 结果未知先核查，防重复发送 |
+| 投递 | `src/pipeline.py` 编排任务，`delivery_store.py` 保存处理状态，`sender.py` 解释回执 | 结果未知先核查，防重复发送 |
 | 工作台 | `workbench/server.ts` 管同源网关与白名单，`backend/service.py` 管应用生命周期、授权、连接和路由组装 | 接口路径、授权、工作区、超时、释放 |
 | 工作台页面 | `workbench/src/main.tsx` 组装页面，领域交互放到对应页面文件 | 路由、加载失败、重试、窄屏和键盘 |
 
@@ -24,10 +24,12 @@
 
 ## 新闻与报告存储
 
-- `src/storage.py` 保留 Storage 调用入口、连接池、事务、初始化、批次投递和任务管理。数据库连接及游标只在上下文内使用，领取任务、失败登记和最终提交仍由各自短事务负责。
+- `src/storage.py` 保留 Storage 调用入口、连接池、事务、初始化和核对锁。数据库连接及游标只在上下文内使用，领取任务、失败登记和最终提交仍由各自短事务负责。
+- `src/delivery_store.py` 管理批次、投递尝试、重试、发送日志和人工回执。核对前通过注入的上下文取得流水线锁并检查数据库。待核对列表先限制批次数再关联稿件编号，不读取分析正文。
+- `src/job_store.py` 管理旧版 Web 任务容量、心跳与终态。更新时加行锁，拒绝已结束、已过期或不存在的任务。与自动化调度器心跳分开排查。
 - `src/news_store.py` 统一单篇与批量写入，按 URL 哈希去重。负责候选新闻、待处理数量与周期取样。新增新闻时指定的已通知状态只作用于新行，重复写入不覆盖旧状态。批量中任一写入失败回滚整批。
 - `src/report_store.py` 负责周期台账、租约预检和正式领取、失败状态、报告与完成标记的原子写入。预检仅用于避免无效取样，不能代替报告锁和正式领取。
-- `src/storage_values.py` 提供 UTC、数据库时间及 JSON 转换。两个存储模块通过注入的游标访问数据库，禁止彼此导入或反向依赖 Storage。
+- `src/storage_values.py` 提供 UTC、数据库时间及 JSON 转换。四个存储模块通过注入的游标访问数据库，禁止彼此导入或反向依赖 Storage。
 - `src/reports.py` 先检查周期是否已完成或仍在租期内。可处理周期调用 period_sample，共用一次 MySQL REPEATABLE READ 只读快照。先计数，不足十条直接返回，符合条件再按时间和编号取样。读取结束即释放连接，模型调用期间不占用该事务。
 
 排查数量差异时先核对北京时间周期边界、发布时间缺失时的入库时间、无效材料及模型预算。检查重复生成时先核对周期状态与租约。隔离验证见 `tools/integration_mysql.py`，涵盖另一连接提交数据时的快照可见性。
@@ -45,6 +47,8 @@
 | summary_lease | 写入时处理权已变更，刷新后核对实际缓存 |
 | budget_calls / budget_time / budget_input / budget_tokens | 本轮调用次数、总时限、输入字符或 Token 预留上限 |
 | budget_daily / budget_monthly / budget_ledger | 日、月剩余额度或账本预留失败 |
+| delivery.invalid_analysis | 检查批次快照、消息正文及发布方式，保留原始数据，不自动重试 |
+| job.inactive / job.regression | 检查旧版 Web 任务是否已过期、结束或发生状态回退 |
 | research.cursor | 游标无效，回第一页重新查询 |
 | research.busy | 事件请求已达容量，先等待现有检索结束 |
 | research.quote_mismatch / research.support_missing | 按新闻编号核对原句、待验证事实和核实状态 |

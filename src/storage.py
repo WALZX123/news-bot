@@ -16,6 +16,8 @@ from mysql.connector import pooling
 from .config import MySQLConfig
 from .storage_values import UTC, db_time, json_ready, utc  # compatibility exports
 from .news_store import NewsStore
+from .delivery_store import DeliveryStore
+from .job_store import JobStore
 from .report_store import ReportStore
 
 logger = logging.getLogger('news_bot.storage')
@@ -96,6 +98,8 @@ def connection_cursor(conn, dictionary=False, write=False):
 class Storage:
     def __init__(self, config: MySQLConfig, *, connection_factory=None):
         self.config = config
+        self.delivery = DeliveryStore(self.cursor, self._receipt_lock)
+        self.jobs = JobStore(self.cursor, self.pipeline_lock)
         self.news = NewsStore(self.cursor)
         self.reports = ReportStore(self.cursor)
         self._factory = connection_factory
@@ -261,190 +265,43 @@ class Storage:
         return self.news.get_news_for_period(start_date, end_date, limit)
 
     def create_batch(self, ids, now=None, *, manual_id=None, analysis=None, selection=None):
-        batch = manual_id or str(uuid.uuid4())
-        status = 'manual_ready' if manual_id else 'analyzing'
-        serialized = json.dumps(json_ready(analysis), ensure_ascii=False) if analysis else None
-        if selection is not None and not manual_id and analysis is None:
-            serialized = json.dumps({"_pending_selection": selection})
-        with self.cursor(write=True) as cur:
-            cur.execute('INSERT INTO delivery_batches '
-                        '(id,status,news_count,created_at,updated_at,analysis_text) VALUES (%s,%s,%s,%s,%s,%s)',
-                        (batch, status, len(ids), db_time(now), db_time(now), serialized))
-            for news_id in ids:
-                cur.execute('INSERT INTO batch_items (batch_id,news_id) VALUES (%s,%s)', (batch, news_id))
-                cur.execute("UPDATE news_items SET processing_state='batched',batch_id=%s "
-                            "WHERE id=%s AND (processing_state='pending' OR "
-                            "(%s=1 AND processing_state='skipped' AND batch_id IS NULL AND COALESCE(skip_reason,'') NOT LIKE %s))",
-                            (batch, news_id, int(bool(manual_id)), "operator_archived:%"))
-                if cur.rowcount != 1:
-                    raise RuntimeError('Candidate was already claimed')
-        return self.get_batch(batch)
+        return self.delivery.create_batch(ids, now, manual_id=manual_id, analysis=analysis, selection=selection)
 
     def get_batch(self, batch_id):
-        with self.cursor(dictionary=True) as cur:
-            cur.execute('SELECT * FROM delivery_batches WHERE id=%s', (batch_id,))
-            batch = cur.fetchone()
-            if batch:
-                cur.execute('SELECT n.* FROM news_items n JOIN batch_items b ON n.id=b.news_id '
-                            'WHERE b.batch_id=%s ORDER BY n.id', (batch_id,))
-                batch['items'] = cur.fetchall()
-                batch['analysis'] = json.loads(batch['analysis_text']) if batch['analysis_text'] else None
-                if batch['status'] in ('analyzing','analysis_failed') and batch['analysis']:
-                    if '_pending_selection' in batch['analysis']:
-                        batch['selection'] = batch['analysis']['_pending_selection']
-                        batch['analysis'] = None
-            return batch
+        return self.delivery.get_batch(batch_id)
 
     def get_retry_batch(self, *, now=None, lease_seconds=300):
-        clock = utc(now)
-        with self.cursor(dictionary=True) as cur:
-            cur.execute("""SELECT b.id FROM delivery_batches b
-                LEFT JOIN (SELECT batch_id, COUNT(*) AS failures FROM delivery_attempts
-                           WHERE status='failed' GROUP BY batch_id) a ON a.batch_id=b.id
-                WHERE b.status='ready' OR (b.status='analyzing' AND b.updated_at<%s)
-                   OR (b.status='analysis_failed' AND (
-                       (b.error_code IN ('analysis_failed','analysis_failed_1') AND b.updated_at<=%s)
-                       OR (b.error_code='analysis_failed_2' AND b.updated_at<=%s)))
-                   OR (b.status='send_failed' AND (
-                       b.error_code='manual_reconciliation'
-                       OR (COALESCE(a.failures,0)<2 AND b.updated_at<=%s)
-                       OR (a.failures=2 AND b.updated_at<=%s)))
-                ORDER BY b.created_at,b.id LIMIT 1""",
-                tuple(db_time(clock-timedelta(seconds=seconds)) for seconds in
-                      (lease_seconds, 300, 1200, 300, 1200)))
-            row = cur.fetchone()
-        return self.get_batch(row['id']) if row else None
+        return self.delivery.get_retry_batch(now=now, lease_seconds=lease_seconds)
 
     def retry_should_yield(self, batch_id):
-        with self.cursor() as cur:
-            cur.execute("SELECT id FROM delivery_batches ORDER BY updated_at DESC,id DESC LIMIT 1")
-            latest = cur.fetchone()
-            return bool(latest and latest[0] == batch_id)
+        return self.delivery.retry_should_yield(batch_id)
 
     def resize_analysis_batch(self, batch_id, keep_ids, now=None):
-        """Repack an unsent oversized batch; unselected rows remain pending."""
-        keep_ids=list(dict.fromkeys(keep_ids))
-        with self.cursor(write=True) as cur:
-            cur.execute('SELECT status,analysis_text,error_code FROM delivery_batches WHERE id=%s', (batch_id,))
-            row=cur.fetchone()
-            if not row or row[0] not in ('analyzing','analysis_failed') or (row[1] and '_pending_selection' not in json.loads(row[1])):
-                raise RuntimeError('Only unanalyzed batches may be resized')
-            cur.execute('SELECT news_id FROM batch_items WHERE batch_id=%s', (batch_id,))
-            original={r[0] for r in cur.fetchall()}
-            if not set(keep_ids)<=original:
-                raise ValueError('Replacement batch IDs must be a subset')
-            released=original-set(keep_ids)
-            for news_id in released:
-                cur.execute("UPDATE news_items SET processing_state='pending',batch_id=NULL "
-                            "WHERE id=%s AND batch_id=%s AND processing_state='batched'", (news_id,batch_id))
-                cur.execute('DELETE FROM batch_items WHERE batch_id=%s AND news_id=%s', (batch_id,news_id))
-            cur.execute("UPDATE delivery_batches SET news_count=%s,status=%s,error_code=%s,updated_at=%s "
-                        "WHERE id=%s AND status IN ('analyzing','analysis_failed')",
-                        (len(keep_ids), row[0] if keep_ids else 'canceled',
-                         row[2] if keep_ids else 'repacked_budget',db_time(now),batch_id))
-            if cur.rowcount!=1:
-                raise RuntimeError('Batch changed while resizing')
-        return self.get_batch(batch_id) if keep_ids else None
+        return self.delivery.resize_analysis_batch(batch_id, keep_ids, now)
 
     def set_batch_analysis(self, batch_id, analysis, now=None, *, included_ids=None):
-        with self.cursor(write=True) as cur:
-            cur.execute("UPDATE delivery_batches SET status='ready',analysis_text=%s,error_code='',updated_at=%s "
-                        "WHERE id=%s AND status IN ('analyzing','analysis_failed')",
-                        (json.dumps(json_ready(analysis), ensure_ascii=False), db_time(now), batch_id))
-            if cur.rowcount != 1:
-                raise RuntimeError('Analysis worker no longer owns an eligible batch')
-            if included_ids is not None:
-                cur.execute('SELECT news_id FROM batch_items WHERE batch_id=%s', (batch_id,))
-                claimed = {row[0] for row in cur.fetchall()}
-                visible = set(included_ids)
-                if not visible or not visible <= claimed:
-                    raise ValueError('Published articles must be a non-empty subset of the batch')
-                for news_id in claimed - visible:
-                    cur.execute("UPDATE news_items SET processing_state='pending',batch_id=NULL "
-                                "WHERE id=%s AND batch_id=%s AND processing_state='batched'", (news_id, batch_id))
-                    if cur.rowcount != 1:
-                        raise RuntimeError('A batch article changed before it could be released')
-                    cur.execute('DELETE FROM batch_items WHERE batch_id=%s AND news_id=%s', (batch_id, news_id))
-                cur.execute('UPDATE delivery_batches SET news_count=%s WHERE id=%s', (len(visible), batch_id))
+        return self.delivery.set_batch_analysis(batch_id, analysis, now, included_ids=included_ids)
 
     def fail_analysis(self, batch_id, now=None):
-        with self.cursor(write=True) as cur:
-            cur.execute("UPDATE delivery_batches SET status='analysis_failed',error_code=CASE error_code "
-                        "WHEN 'analysis_failed' THEN 'analysis_failed_2' WHEN 'analysis_failed_1' THEN 'analysis_failed_2' "
-                        "WHEN 'analysis_failed_2' THEN 'analysis_failed_3' WHEN 'analysis_failed_3' THEN 'analysis_failed_3' "
-                        "ELSE 'analysis_failed_1' END,"
-                        "updated_at=%s WHERE id=%s AND status IN ('analyzing','analysis_failed')", (db_time(now), batch_id))
+        return self.delivery.fail_analysis(batch_id, now)
 
     def begin_delivery(self, batch_id, now=None, *, manual=False):
-        from .sender import delivery_payload
-        attempt = str(uuid.uuid4())
-        with self.cursor(write=True) as cur:
-            eligible = ('manual_ready', 'manual_send_failed') if manual else ('ready', 'send_failed')
-            cur.execute("SELECT analysis_text,news_count FROM delivery_batches WHERE id=%s AND status IN (%s,%s)",
-                        (batch_id, *eligible))
-            row = cur.fetchone()
-            if not row:
-                raise RuntimeError('Batch is not eligible for sending')
-            analysis = json.loads(row[0])
-            analysis['_delivery'] = delivery_payload(analysis, row[1])
-            cur.execute("UPDATE delivery_batches SET status='sending',updated_at=%s,analysis_text=%s "
-                        "WHERE id=%s AND status IN (%s,%s)",
-                        (db_time(now), json.dumps(analysis, ensure_ascii=False), batch_id, *eligible))
-            if cur.rowcount != 1:
-                raise RuntimeError('Batch is not eligible for sending')
-            cur.execute('INSERT INTO delivery_attempts (id,batch_id,status,started_at) VALUES (%s,%s,%s,%s)',
-                        (attempt, batch_id, 'started', db_time(now)))
-        return attempt
+        return self.delivery.begin_delivery(batch_id, now, manual=manual)
 
     def finish_delivery(self, batch_id, attempt_id, status, *, now=None, manual=False):
-        if status not in ('succeeded', 'failed', 'unknown'):
-            raise ValueError('Invalid delivery outcome')
-        batch_status = {'succeeded':'sent', 'failed':'send_failed', 'unknown':'unknown'}[status]
-        if manual and status == 'failed':
-            batch_status = 'manual_send_failed'
-        with self.cursor(write=True) as cur:
-            cur.execute("SELECT status FROM delivery_attempts WHERE id=%s AND batch_id=%s",
-                        (attempt_id,batch_id))
-            active = cur.fetchone()
-            if not active or active[0] != 'started':
-                raise RuntimeError('Delivery attempt is not active for this batch')
-            cur.execute("UPDATE delivery_batches SET status=%s,error_code=%s,updated_at=%s "
-                        "WHERE id=%s AND status='sending'",
-                        (batch_status, '' if status=='succeeded' else status, db_time(now), batch_id))
-            if cur.rowcount != 1:
-                raise RuntimeError('Delivery outcome already recorded')
-            cur.execute('UPDATE delivery_attempts SET status=%s,error_code=%s,finished_at=%s WHERE id=%s',
-                        (status, '' if status=='succeeded' else status, db_time(now), attempt_id))
-            if status == 'succeeded':
-                cur.execute('UPDATE news_items SET notified=1,processing_state=%s WHERE batch_id=%s', ('sent', batch_id))
-                cur.execute('SELECT analysis_text,news_count FROM delivery_batches WHERE id=%s', (batch_id,))
-                row = cur.fetchone()
-                analysis = json.loads(row[0])
-                cur.execute('INSERT INTO sent_logs (sent_at,news_count,analysis_text,sentiment,batch_id) '
-                            'VALUES (%s,%s,%s,%s,%s)',
-                            (db_time(now), row[1], row[0], str(analysis.get('sentiment',''))[:255], batch_id))
+        return self.delivery.finish_delivery(batch_id, attempt_id, status, now=now, manual=manual)
 
     def recover_inflight(self, now=None):
-        # Only under pipeline_lock, so any sending record belongs to a dead run.
-        with self.cursor(write=True) as cur:
-            cur.execute("UPDATE delivery_batches SET status='unknown',error_code='interrupted_send',updated_at=%s "
-                        "WHERE status='sending'", (db_time(now),))
-            cur.execute("UPDATE delivery_attempts SET status='unknown',error_code='interrupted_send',finished_at=%s "
-                        "WHERE status='started'", (db_time(now),))
+        return self.delivery.recover_inflight(now)
 
     def log_sent(self, news_count, analysis_text, sentiment=''):
-        with self.cursor(write=True) as cur:
-            cur.execute('INSERT INTO sent_logs (sent_at,news_count,analysis_text,sentiment) VALUES (%s,%s,%s,%s)',
-                        (db_time(), news_count, analysis_text, sentiment[:255]))
+        return self.delivery.log_sent(news_count, analysis_text, sentiment)
 
     def get_last_sentiment(self):
-        with self.cursor() as cur:
-            cur.execute("SELECT sentiment FROM sent_logs WHERE sentiment!='' ORDER BY sent_at DESC LIMIT 1")
-            row = cur.fetchone()
-            return row[0] if row else ''
+        return self.delivery.get_last_sentiment()
 
     def mark_all_notified(self):
-        raise RuntimeError('Bulk acknowledgement removed; acknowledge an explicit delivery batch')
+        return self.delivery.mark_all_notified()
 
     def get_last_report_date(self, report_type):
         return self.reports.get_last_report_date(report_type)
@@ -479,88 +336,31 @@ class Storage:
             return deleted
 
     def recover_jobs(self, *, now=None):
-        with self.cursor(write=True) as cur:
-            cur.execute("UPDATE task_jobs SET status='recovery_required',result_text=%s "
-                        "WHERE status IN ('queued','running') AND updated_at<%s",
-                        (json.dumps({'message':'任务租约已过期，请核对任务及发送批次状态'}), db_time(utc(now)-timedelta(seconds=900))))
-            return cur.rowcount
+        return self.jobs.recover_jobs(now=now)
 
     def create_job(self, kind, *, now=None):
-        with self.pipeline_lock('jobs') as acquired:
-            if not acquired:
-                return None
-            self.recover_jobs(now=now)
-            with self.cursor(write=True) as cur:
-                cur.execute("SELECT COUNT(*) FROM task_jobs WHERE status IN ('queued','running')")
-                if cur.fetchone()[0]>=2:
-                    return None
-                job_id = str(uuid.uuid4())
-                cur.execute('INSERT INTO task_jobs (id,kind,status,created_at,updated_at) VALUES (%s,%s,%s,%s,%s)',
-                            (job_id, kind[:24], 'queued', db_time(now), db_time(now)))
-                return job_id
+        return self.jobs.create_job(kind, now=now)
 
     def update_job(self, job_id, status, result=None):
-        if status not in ('queued','running','succeeded','failed','partial','waiting','busy','skipped','recovery_required'):
-            raise ValueError('Invalid job status')
-        with self.cursor(write=True) as cur:
-            cur.execute('UPDATE task_jobs SET status=%s,result_text=%s,updated_at=%s WHERE id=%s',
-                        (status, json.dumps(json_ready(result or {}), ensure_ascii=False), db_time(), job_id))
+        return self.jobs.update_job(job_id, status, result)
 
     def get_job(self, job_id):
-        with self.cursor(dictionary=True) as cur:
-            cur.execute('SELECT * FROM task_jobs WHERE id=%s', (job_id,))
-            row = cur.fetchone()
-            if row:
-                row = json_ready(row)
-                row['result'] = json.loads(row.pop('result_text') or '{}')
-                row['message'] = row['result'].get('message','')
-            return row
+        return self.jobs.get_job(job_id)
 
     def list_unknown_batches(self, limit=100):
-        with self.cursor(dictionary=True) as cur:
-            cur.execute("SELECT id,status,news_count,error_code,created_at,updated_at FROM delivery_batches "
-                        "WHERE status IN ('unknown','sending') ORDER BY created_at LIMIT %s",
-                        (min(max(int(limit),1),100),))
-            rows = cur.fetchall()
-        for row in rows:
-            row['news_ids'] = [item['id'] for item in self.get_batch(row['id'])['items']]
-        return json_ready(rows)
+        return self.delivery.list_unknown_batches(limit)
 
     def reconcile_unknown(self, batch_id, outcome, receipt_note):
-        """Record an operator's external receipt check, without sending anything."""
-        if outcome not in ('confirmed-sent','confirmed-not-sent'):
-            raise ValueError('An explicit confirmed delivery outcome is required')
-        if not isinstance(receipt_note,str) or not 3<=len(receipt_note.strip())<=500:
-            raise ValueError('Provide a receipt reference or verification note (3-500 characters)')
+        return self.delivery.reconcile_unknown(batch_id, outcome, receipt_note)
+
+    @contextmanager
+    def _receipt_lock(self):
         with self.pipeline_lock() as acquired:
             if not acquired:
                 raise RuntimeError('Wait for the running pipeline before reconciliation')
             self.ensure_runtime_ready()
             self.assert_pipeline_lock()
-            # With the global pipeline lock held, no live compliant sender owns
-            # a leftover 'sending' record. Reconciliation never invokes POST.
-            self.recover_inflight()
-            with self.cursor(write=True) as cur:
-                cur.execute('SELECT status,analysis_text,news_count FROM delivery_batches WHERE id=%s FOR UPDATE',(batch_id,))
-                row=cur.fetchone()
-                if not row or row[0]!='unknown':
-                    raise RuntimeError('Only an unknown batch can be reconciled')
-                analysis=json.loads(row[1])
-                analysis['_delivery_reconciliation']={'outcome':outcome,'receipt_note':receipt_note.strip(),'at':utc().isoformat()}
-                text=json.dumps(analysis,ensure_ascii=False)
-                retry_status = 'manual_send_failed' if analysis.get('_publication_mode') == 'manual' else 'send_failed'
-                status='sent' if outcome=='confirmed-sent' else retry_status
-                cur.execute("UPDATE delivery_batches SET status=%s,analysis_text=%s,error_code='manual_reconciliation',updated_at=%s WHERE id=%s AND status='unknown'",
-                            (status,text,db_time(),batch_id))
-                if cur.rowcount!=1:
-                    raise RuntimeError('Batch changed during reconciliation')
-                if outcome=='confirmed-sent':
-                    cur.execute("UPDATE news_items SET notified=1,processing_state='sent' WHERE batch_id=%s",(batch_id,))
-                    cur.execute('INSERT INTO sent_logs (sent_at,news_count,analysis_text,sentiment,batch_id) VALUES (%s,%s,%s,%s,%s)',
-                                (db_time(),row[2],text,str(analysis.get('sentiment',''))[:255],batch_id))
-                cur.execute('INSERT INTO delivery_attempts (id,batch_id,status,error_code,started_at,finished_at) VALUES (%s,%s,%s,%s,%s,%s)',
-                            (str(uuid.uuid4()),batch_id,'reconciled_sent' if status=='sent' else 'reconciled_not_sent','manual_reconciliation',db_time(),db_time()))
-            return {'batch_id':batch_id,'status':status,'sent_now':0,'message':'已保存人工核对结果；此命令没有发送消息'}
+            yield
 
     def check_database(self):
         """Read-only schema/receipt summary; no collection or migration."""

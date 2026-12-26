@@ -41,7 +41,35 @@ def verify(cfg, root):
     assert restored["status"] == "analysis_failed" and restored["items"][0]["title"] == "Fixture"
     assert restored["selection"] == batch["selection"]
     verify_report_storage(Storage(replace(cfg, database="restored_fixture")))
+    verify_delivery_storage(Storage(replace(cfg, database="restored_fixture")))
     print("MySQL isolated restore OK", result)
+
+
+def verify_delivery_storage(store):
+    job = store.create_job("fetch")
+    store.update_job(job, "running")
+    store.update_job(job, "succeeded", {"message": "done"})
+    try:
+        store.update_job(job, "running")
+    except RuntimeError as error:
+        assert "job.inactive" in str(error)
+    else:
+        raise AssertionError("Late heartbeat overwrote completed job")
+    assert store.get_job(job)["message"] == "done"
+
+    ids = [row["id"] for row in store.get_pending_news()[:2]]
+    batch = store.create_batch(ids)["id"]
+    store.set_batch_analysis(batch, {"sentiment": "neutral"})
+    attempt = store.begin_delivery(batch)
+    store.finish_delivery(batch, attempt, "unknown")
+    assert store.list_unknown_batches(1)[0]["news_ids"] == ids
+    outcome = store.reconcile_unknown(batch, "confirmed-sent", "isolated fixture receipt")
+    assert outcome["sent_now"] == 0 and not store.list_unknown_batches()
+    assert store.get_batch(batch)["status"] == "sent"
+    with store.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM sent_logs WHERE batch_id=%s", (batch,))
+        assert cur.fetchone()[0] == 1
+    print("MySQL terminal jobs and receipt reconciliation OK")
 
 
 def verify_report_storage(store):

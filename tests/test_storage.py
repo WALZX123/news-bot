@@ -194,6 +194,67 @@ class StorageTests(unittest.TestCase):
         with other.pipeline_lock() as third:
             self.assertTrue(third)
 
+    def test_late_heartbeat_cannot_revive_finished_or_expired_job(self):
+        finished = self.store.create_job("fetch")
+        self.store.update_job(finished, "succeeded", {"message": "done"})
+        expired = self.store.create_job("run", now=datetime(2001, 1, 1))
+        with self.assertRaisesRegex(RuntimeError, "job.inactive"):
+            self.store.update_job(expired, "running")
+        self.assertEqual(self.store.recover_jobs(), 1)
+        for identifier in (finished, expired):
+            before = self.store.get_job(identifier)
+            with self.assertRaisesRegex(RuntimeError, "job.inactive"):
+                self.store.update_job(identifier, "running")
+            self.assertEqual(self.store.get_job(identifier), before)
+
+    def test_receipt_list_ignores_corrupt_analysis_and_uses_one_connection(self):
+        for i in range(3):
+            self.store.save_news(str(i), "example", "", "wire")
+        ids = [row["id"] for row in self.store.get_pending_news()]
+        first = self.store.create_batch(ids[:2], now=datetime(2020,1,1))
+        second = self.store.create_batch(ids[2:], now=datetime(2020,1,2))
+        with self.store.cursor(write=True) as cur:
+            cur.execute("UPDATE delivery_batches SET status='unknown',analysis_text='broken'")
+        with patch.object(self.store, "_factory", wraps=self.db.connect) as connect:
+            rows = self.store.list_unknown_batches()
+            self.assertEqual(connect.call_count, 1)
+        self.assertEqual([r["id"] for r in rows], [first["id"], second["id"]])
+        self.assertEqual([r["news_ids"] for r in rows], [ids[:2], ids[2:]])
+        self.assertEqual(self.store.list_unknown_batches(1), rows[:1])
+        self.assertIsNone(self.store.get_retry_batch())
+        with self.assertRaisesRegex(RuntimeError, "delivery.invalid_analysis"):
+            self.store.reconcile_unknown(first["id"], "confirmed-not-sent", "receipt checked")
+        self.assertEqual(self.store.list_unknown_batches(), rows)
+
+    def test_manual_failure_cannot_become_an_automatic_retry(self):
+        self.store.save_news("manual", "manual", "", "wire")
+        ids = [self.store.get_pending_news()[0]["id"]]
+        self.store.create_batch(ids, manual_id="manual", analysis={"_publication_mode":"manual"})
+        attempt = self.store.begin_delivery("manual", manual=True)
+        self.store.finish_delivery("manual", attempt, "failed")
+        self.assertEqual(self.store.get_batch("manual")["status"], "manual_send_failed")
+        self.assertIsNone(self.store.get_retry_batch(now=datetime(2099, 1, 1)))
+
+    def test_damaged_manual_snapshot_never_enters_automatic_retry(self):
+        self.store.save_news("manual", "manual", "", "wire")
+        ids = [self.store.get_pending_news()[0]["id"]]
+        self.store.create_batch(ids, manual_id="manual", analysis={"_publication_mode":"manual"})
+        attempt = self.store.begin_delivery("manual", manual=True)
+        self.store.finish_delivery("manual", attempt, "unknown", manual=True)
+        original = self.store.get_batch("manual")["analysis_text"]
+        for payload in ("{}", '{"_delivery":{"markdown":"example","mode":"manual"}}'):
+            with self.store.cursor(write=True) as cur:
+                cur.execute("UPDATE delivery_batches SET analysis_text=%s", (payload,))
+            with self.assertRaisesRegex(RuntimeError, "delivery.invalid_analysis"):
+                self.store.reconcile_unknown("manual", "confirmed-not-sent", "checked receipt")
+            self.assertEqual(self.store.get_batch("manual")["status"], "unknown")
+            self.assertIsNone(self.store.get_retry_batch())
+        with self.store.cursor(write=True) as cur:
+            cur.execute("UPDATE delivery_batches SET analysis_text=%s", (original,))
+        result = self.store.reconcile_unknown("manual", "confirmed-not-sent", "checked receipt")
+        self.assertEqual(result["status"], "manual_send_failed")
+        self.assertIsNone(self.store.get_retry_batch())
+
     def test_jobs_are_persistent_and_bounded_across_instances(self):
         first = self.store.create_job('fetch')
         other = self.db.store()
