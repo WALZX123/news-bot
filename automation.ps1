@@ -30,6 +30,9 @@ if ($Action -eq 'Stop') {
 $state = Read-Automation
 $requestedMode = if ($Mode -eq 'Collect') { 'collect' } else { 'full' }
 if ($state.active) {
+    if ($state.stopping -or -not $state.instance -or $state.state -in @('starting','stopped','invalid_clock','stalled')) {
+        throw 'Automation is transitioning or heartbeat is unreliable. Check Status before retrying.'
+    }
     if ($state.mode -ne $requestedMode -or $state.requested_mode) {
         $output = & $automationPython -B $automationMain --scheduler-mode $requestedMode
         if ($LASTEXITCODE -or -not ($output | ConvertFrom-Json).mode_requested) {
@@ -50,7 +53,7 @@ $deadline = [datetime]::UtcNow.AddSeconds(20)
 do {
     Start-Sleep -Milliseconds 250
     $state = Read-Automation
-    if ($state.active -and $state.state -in @('waiting','running') -and $state.instance -and $state.instance -ne $oldInstance -and $state.mode -eq $requestedMode -and $state.heartbeat_at) {
+    if ($state.active -and -not $state.stopping -and $state.state -in @('waiting','running') -and $state.instance -and $state.instance -ne $oldInstance -and $state.mode -eq $requestedMode -and $state.heartbeat_at) {
         $state | ConvertTo-Json -Depth 10
         exit 0
     }

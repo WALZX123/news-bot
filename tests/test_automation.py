@@ -13,6 +13,28 @@ from src.config import AppConfig
 
 
 class AutomationTest(unittest.TestCase):
+    def test_exit_reason_distinguishes_signal_error_and_unfinished_state(self):
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / "config.yaml")
+            config = AppConfig(config_path=path)
+            self.assertIsNone(scheduler_status(path)["stop_reason"])
+            run_scheduler(config, lambda: config, self.fail, interrupted=lambda: True)
+            self.assertEqual(scheduler_status(path)["stop_reason"], "signal")
+
+            def fail(collect_only):
+                self.assertIsNone(scheduler_status(path)["stop_reason"])
+                raise RuntimeError("private-detail")
+
+            with self.assertRaises(RuntimeError):
+                run_scheduler(config, lambda: config, fail, collect_only=True)
+            self.assertEqual(scheduler_status(path)["stop_reason"], "error")
+            state = Path(directory) / "runtime" / "automation.json"
+            self.assertNotIn("private-detail", state.read_text(encoding="utf-8"))
+            state.write_text('{"state":"waiting"}', encoding="utf-8")
+            self.assertEqual(scheduler_status(path)["stop_reason"], "unconfirmed")
+            state.write_text('{"state":"stopped","stop_reason":"private"}', encoding="utf-8")
+            self.assertIsNone(scheduler_status(path)["stop_reason"])
+
     def test_damaged_history_does_not_block_restart(self):
         with TemporaryDirectory() as directory:
             path = str(Path(directory) / "config.yaml")
@@ -61,6 +83,7 @@ class AutomationTest(unittest.TestCase):
             status = scheduler_status(path)
             self.assertFalse(status["active"])
             self.assertEqual("stopped", status["state"])
+            self.assertEqual("requested", status["stop_reason"])
             self.assertEqual(4, status["recent_runs"][0]["inserted"])
             self.assertEqual("collect", status["recent_runs"][0]["mode"])
 

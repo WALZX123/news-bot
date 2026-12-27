@@ -91,6 +91,15 @@ def _recent_runs(state):
     return [run for run in history if isinstance(run, dict)][:50]
 
 
+def _stop_reason(state):
+    if state.get("state") in ("running", "waiting"):
+        return "unconfirmed"
+    reason = state.get("stop_reason")
+    if state.get("state") == "stopped" and reason in ("requested", "signal", "error"):
+        return reason
+    return None
+
+
 def scheduler_status(config_path):
     directory = runtime_dir(config_path)
     lockfile = directory / "automation.lock"
@@ -129,6 +138,7 @@ def scheduler_status(config_path):
         status = "slow"
     return {
         "active": active,
+        "stop_reason": None if active else _stop_reason(state),
         "state": status,
         "mode": state.get("mode") if active else None,
         "instance": state.get("instance") if active else None,
@@ -184,8 +194,8 @@ def run_scheduler(config, get_config, execute, *, interval=None, collect_only=Fa
             run_at = previous_end + max(0, (first_due - now()).total_seconds())
             previous_end = run_at - cadence
 
-        def stopping():
-            return interrupted() or _read(stop_path).get("instance") == instance
+        def stop_requested():
+            return _read(stop_path).get("instance") == instance
 
         def publish():
             state["heartbeat_at"] = now().isoformat()
@@ -196,7 +206,10 @@ def run_scheduler(config, get_config, execute, *, interval=None, collect_only=Fa
                 publish()
 
         try:
-            while not stopping():
+            while not interrupted():
+                if stop_requested():
+                    state["stop_reason"] = "requested"
+                    break
                 requested = _read(mode_path)
                 if requested.get("instance") == instance and requested.get("mode") in {"collect", "full"}:
                     if state["mode"] != requested["mode"]:
@@ -245,7 +258,10 @@ def run_scheduler(config, get_config, execute, *, interval=None, collect_only=Fa
                     current = config
                 run_at = previous_end + (interval or current.fetch_interval_minutes) * 60
                 publish()
+            else:
+                state["stop_reason"] = "signal"
         finally:
+            state.setdefault("stop_reason", "error")
             state.update(state="stopped", next_run_at=None)
             publish()
             if _read(stop_path).get("instance") == instance:

@@ -2,6 +2,8 @@
 
 ## 日常检查
 
+状态字段 stop_reason 在持锁时为空。停止后 requested 表示收到停止请求，signal 表示调度器检测到退出信号，error 表示调度循环异常退出。若锁已释放而旧记录仍为 running 或 waiting，显示 unconfirmed。不能据此判定崩溃或重启。
+
 先运行 `./automation.ps1 -Action Status`。运行锁空闲时返回 stopped，历史文件里的 waiting 不能证明调度器在线。持锁运行或等待时，心跳缺失、无法解析或超前超过 45 秒会返回 invalid_clock，落后超过 45 秒返回 stalled。先核对系统时间、运行锁和启动日志，避免重复启动。
 
 运行历史最多保留最近 50 条记录。状态接口会跳过日期、消息类型或阶段列表结构损坏的记录。历史缺失时先保留本地状态文件排查，不据此重发。robots_denied 表示来源禁止访问，保留限制。model_budget 表示预算约束，先查用量。
