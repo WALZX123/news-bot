@@ -10,6 +10,29 @@ from tools.backfill_content import import_feed
 
 
 class ContentTest(unittest.TestCase):
+    def test_feed_excerpt_respects_format_and_body_boundary(self):
+        import feedparser
+        from src.article_content import feed_excerpt
+
+        def atom(fields):
+            xml = '<feed xmlns="http://www.w3.org/2005/Atom"><entry>' + fields + '</entry></feed>'
+            return feedparser.parse(xml).entries[0]
+
+        self.assertEqual(feed_excerpt(atom('<summary type="text/markdown">**public**</summary>')), "**public**")
+        body = atom("<content>local only</content>")
+        self.assertEqual(feed_excerpt(body), "")
+        self.assertEqual(extract(body), ("content", "local only", False))
+        self.assertEqual(feed_excerpt(atom("<summary>2 &lt; 3 &gt; 1</summary><content>body</content>")), "2 < 3 > 1")
+        self.assertEqual(feed_excerpt(atom("<summary>" + "中"*501 + "</summary>")), "中"*500)
+        xml = ('<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>'
+               '<item><content:encoded>private</content:encoded></item>'
+               '<item><description><![CDATA[<p>One</p><p>Two &amp; three</p>]]></description></item>'
+               '</channel></rss>')
+        first, second = feedparser.parse(xml).entries
+        self.assertEqual(feed_excerpt(first), "")
+        self.assertEqual(feed_excerpt(second), "One Two & three")
+
+
     def test_html_and_limit(self):
         body = extract({"summary": "tiny", "content": [{"value": "<p>First</p><script>bad()</script><p>Next</p>"}]})
         self.assertEqual(body, ("content", "First\nNext", False))

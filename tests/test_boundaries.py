@@ -203,6 +203,20 @@ class RSSBoundaryTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(marker.exists(), 'The spawned child must actually enter the stalled resolver')
 
+    def test_rss_body_never_substitutes_for_excerpt(self):
+        from src.fetcher import fetch_source
+        content = "<content:encoded>local only</content:encoded>"
+        summary = "<description><![CDATA[<p>One</p><p>Two</p>]]></description>"
+        fields = [content, content + summary, summary + content]
+        items = "".join(f"<item><title>{i}</title><link>https://example.org/{i}</link>{xml}</item>"
+                        for i, xml in enumerate(fields))
+        body = ('<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">'
+                f'<channel>{items}</channel></rss>').encode()
+        with tempfile.TemporaryDirectory() as directory, self.feed_server({'/rss': (200, {}, body)}) as base:
+            rows = fetch_source(RSSSource('mixed', base + '/rss'), allow_private_hosts=['127.0.0.1'],
+                                health_path=str(Path(directory) / 'health.sqlite3'))
+        self.assertEqual([item.summary for item in rows], ["", "One Two", "One Two"])
+
     def test_unknown_dates_stay_unknown_and_future_dates_are_filtered(self):
         from src.fetcher import fetch_source
         body = b'''<rss version="2.0"><channel><title>sample</title>

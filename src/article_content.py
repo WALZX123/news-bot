@@ -1,4 +1,4 @@
-"""Opt-in RSS text for local reading only. Never requests an article page."""
+"""Feed excerpts and opt-in local reading text. Never requests an article page."""
 from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -22,6 +22,19 @@ class _Text(HTMLParser):
     def handle_data(self, data):
         if not self.cdata_elem:
             self.parts.append(data)
+
+
+def feed_excerpt(entry):
+    """Only explicit feed summaries may enter the news and analysis pipeline."""
+    # feedparser copies content into summary without creating summary_detail.
+    detail = entry.get("summary_detail") or {}
+    if entry.get("content") and "value" not in detail:
+        return ""
+    value = detail.get("value", entry.get("summary") or entry.get("description") or "")
+    if detail.get("type") == "text/markdown":
+        detail = {"type": "text/plain"}
+    result = extract({"summary": value, "summary_detail": detail})
+    return " ".join(result[1].split())[:500] if result else ""
 
 
 def extract(entry):

@@ -25,6 +25,8 @@ ParagraphReference.tsx 在 localStorage 中按工作区和新闻编号记录正�
 
 ## 本地正文版本
 
+src/fetcher.py 调用 article_content.feed_excerpt 读取显式摘录。有 content 却无 summary_detail.value 时忽略 feedparser 自动填入的 summary。纯文本和 Markdown 保留比较符，HTML 清洗后以空格分隔段落。长正文只走原有 local_body 分支。
+
 ArticleContent.tsx 只在浏览器中筛选段落。src/article_content.py 按缓存键、正文类型、文本、截断状态及保存时间生成 SHA-256 版本。DELETE /news/{id}/content 的 JSON 必须携带 version，缺失或格式错误返回 422。SQLite 在 BEGIN IMMEDIATE 后重新比对版本，再写失效标记并删除。版本不匹配或不可用返回 409，不写标记。
 
 ## 事件与选题

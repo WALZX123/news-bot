@@ -261,6 +261,8 @@ def _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadlin
 
 def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hours,
                    max_response_bytes, deadline, now, policy_path):
+    from .article_content import extract, feed_excerpt
+
     metrics = dict(requested=False, parsed=False, entries=0, error='', items=[])
     try:
         feed = _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadline, metrics, policy_path)
@@ -275,7 +277,6 @@ def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hour
             except UnsafeURLError:
                 continue
             if source.local_body and title:
-                from .article_content import extract
                 body = extract(entry)
                 if body:
                     metrics.setdefault("bodies", []).append((source, url, title, body))
@@ -285,7 +286,7 @@ def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hour
                 continue
             if not title or url in seen:
                 continue
-            summary = html.unescape(re.sub(r'<[^>]+>', '', entry.get('summary', entry.get('description', '')))).strip()[:500]
+            summary = feed_excerpt(entry)
             metrics['items'].append(NewsItem(title, url, summary, source.name, published))
             seen.add(url)
     except Exception as exc:
