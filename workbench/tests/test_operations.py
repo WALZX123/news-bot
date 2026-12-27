@@ -80,6 +80,17 @@ reports:
         stack.enter_context(patch.object(service, "runtime", directory / "workbench"))
         self.client = stack.enter_context(TestClient(service.app, headers={"X-Workbench-Key": "fixture-internal"}))
 
+    def test_local_storage_failure_identifies_operation(self):
+        headers = {"X-News-Workspace": self.client.get("/workspace").json()["id"]}
+        with patch.object(service, "selected_articles", return_value=[{}]), \
+                patch.object(service.article_content, "lookup", side_effect=sqlite3.OperationalError("private-path")), \
+                patch.object(service.model_usage, "totals", side_effect=sqlite3.OperationalError("private-path")):
+            for path, code in (("/news/1/content", "content.storage"), ("/research/usage", "usage.storage")):
+                response = self.client.get(path, headers=headers)
+                self.assertEqual(response.status_code, 503)
+                self.assertIn(code, response.json()["detail"])
+                self.assertNotIn("private-path", response.text)
+
     def test_topic_body_rejects_changed_news(self):
         headers = {"X-News-Workspace": self.client.get("/workspace").json()["id"]}
         with patch.object(service, "selected_articles", return_value=[{}]), \

@@ -64,6 +64,33 @@ def _lock(path, *, create=False):
             yield True
 
 
+def _records(value):
+    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
+
+
+def _displayable(run):
+    try:
+        datetime.fromisoformat(run["started_at"])
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return False
+    if not isinstance(run.get("status"), str) or not isinstance(run.get("message", ""), str):
+        return False
+    counts = ("fetched", "inserted", "selected", "report_count", "errors")
+    if any(run.get(key) is not None and not isinstance(run[key], int) for key in counts):
+        return False
+    stages = run.get("stages", [])
+    return (_records(stages) and _records(run.get("model_usage", []))
+            and all(_records(step.get(key, [])) for step in stages
+                    for key in ("failures", "failed_sources", "periods")))
+
+
+def _recent_runs(state):
+    history = state.get("recent_runs", [])
+    if not isinstance(history, list):
+        return []
+    return [run for run in history if isinstance(run, dict)][:50]
+
+
 def scheduler_status(config_path):
     directory = runtime_dir(config_path)
     lockfile = directory / "automation.lock"
@@ -79,7 +106,12 @@ def scheduler_status(config_path):
         now = datetime.now(timezone.utc)
         try:
             if heartbeat is not None:
-                stalled = now - datetime.fromisoformat(heartbeat) > timedelta(seconds=45)
+                age = now - datetime.fromisoformat(heartbeat)
+                if age < -timedelta(seconds=45):
+                    raise ValueError("heartbeat in future")
+                stalled = age > timedelta(seconds=45)
+            elif state.get("state") in ("running", "waiting"):
+                invalid_clock = True
         except (ValueError, TypeError, OverflowError):
             invalid_clock = True
             heartbeat = None
@@ -107,7 +139,7 @@ def scheduler_status(config_path):
                           and mode_request.get("mode") != state.get("mode") else None,
         "stopping": bool(active and state.get("instance") and
                          _read(directory / "automation.stop").get("instance") == state.get("instance")),
-        "recent_runs": state.get("recent_runs", []),
+        "recent_runs": [run for run in _recent_runs(state) if _displayable(run)],
     }
 
 
@@ -143,7 +175,7 @@ def run_scheduler(config, get_config, execute, *, interval=None, collect_only=Fa
         instance = uuid4().hex
         state = {
             "instance": instance, "mode": "collect" if collect_only else "full",
-            "started_at": now().isoformat(), "recent_runs": _read(state_path).get("recent_runs", [])[:50],
+            "started_at": now().isoformat(), "recent_runs": _recent_runs(_read(state_path)),
         }
         previous_end = time.monotonic()
         cadence = (interval or config.fetch_interval_minutes) * 60

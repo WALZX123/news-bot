@@ -34,7 +34,7 @@ def check(cfg, root, chrome):
     stage = dict(stage="summaries", status="partial", duration_ms=3,
                  failures=[dict(id=42, code="budget_daily"), dict(id=43, code="summary_quote")])
     run = dict(mode="full", status="partial", started_at="2026-01-01T00:00:00Z", stages=[stage])
-    (runtime / "automation.json").write_text(json.dumps({"recent_runs":[run]}), encoding="utf-8")
+    (runtime / "automation.json").write_text(json.dumps({"recent_runs":[dict(run, started_at="bad"), dict(run, stages=[None]), run]}), encoding="utf-8")
     ready = root / "ready.json"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

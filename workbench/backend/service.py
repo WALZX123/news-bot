@@ -120,9 +120,22 @@ async def database_error(_request: Request, exc: Exception):
     return JSONResponse(status_code=503, content={"detail": "暂时无法读取新闻库，请检查本机 MySQL 和 机器人配置。"})
 
 @app.exception_handler(sqlite3.Error)
-async def local_store_error(_request: Request, exc: sqlite3.Error):
-    logger.warning("Draft store request failed: %s", type(exc).__name__)
-    return JSONResponse(status_code=503, content={"detail": "草稿库暂时不可用，请稍后重试。"})
+async def local_store_error(request: Request, exc: sqlite3.Error):
+    route = getattr(request.scope.get("route"), "path", "")
+    if route == "/news/{article_id}/content":
+        code, operation = "content.storage", "本地正文"
+    elif route == "/research/usage":
+        code, operation = "usage.storage", "模型用量"
+    elif route == "/reading":
+        code, operation = "reading.storage", "阅读标记"
+    elif route == "/research" or route.startswith("/research/"):
+        code, operation = "research.storage", "选题数据"
+    elif route.startswith("/drafts"):
+        code, operation = "draft.storage", "草稿"
+    else:
+        code, operation = "local.storage", "本地数据"
+    logger.warning("%s %s %s %s", code, request.method, route, type(exc).__name__)
+    return JSONResponse(status_code=503, content={"detail": f"[{code}] {operation}暂时不可用，请稍后重试。"})
 
 def config():
     return app.state.settings

@@ -13,6 +13,28 @@ from src.config import AppConfig
 
 
 class AutomationTest(unittest.TestCase):
+    def test_damaged_history_does_not_block_restart(self):
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / "config.yaml")
+            config = AppConfig(config_path=path)
+            state = Path(directory) / "runtime" / "automation.json"
+            state.parent.mkdir()
+            for history in (None, 1, {}, "invalid"):
+                state.write_text(json.dumps({"recent_runs": history}), encoding="utf-8")
+                self.assertEqual(scheduler_status(path)["recent_runs"], [])
+            valid = {"status": "failed", "started_at": "2026-12-01T12:00:00+00:00"}
+            history = [None, dict(valid, message={}), dict(valid, started_at="bad"),
+                       dict(valid, stages=[None]), dict(valid, stages=[{"failures": [None]}]), valid]
+            state.write_text(json.dumps({"recent_runs": history}), encoding="utf-8")
+            self.assertEqual(scheduler_status(path)["recent_runs"], [valid])
+
+            def execute(collect_only):
+                self.assertTrue(request_stop(path))
+                return {"status": "succeeded"}
+
+            self.assertTrue(run_scheduler(config, lambda: config, execute, collect_only=True))
+            self.assertEqual([r["status"] for r in scheduler_status(path)["recent_runs"]], ["succeeded", "failed"])
+
     def test_records_a_run_and_keeps_status_after_stopping(self):
         with TemporaryDirectory() as directory:
             path = str(Path(directory) / "config.yaml")
@@ -23,6 +45,9 @@ class AutomationTest(unittest.TestCase):
                 self.assertEqual(scheduler_status(path)["state"], "running")
                 state = Path(directory) / "runtime" / "automation.json"
                 snapshot = json.loads(state.read_text(encoding="utf-8"))
+                for heartbeat in (None, "2099-01-01T00:00:00+00:00"):
+                    state.write_text(json.dumps({**snapshot, "heartbeat_at": heartbeat}), encoding="utf-8")
+                    self.assertEqual(scheduler_status(path)["state"], "invalid_clock")
                 for key in ("heartbeat_at", "attention_after"):
                     state.write_text(json.dumps({**snapshot, key: "invalid"}), encoding="utf-8")
                     result = scheduler_status(path)

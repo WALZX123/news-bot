@@ -13,6 +13,10 @@
 | 工作台 | `workbench/server.ts` 管同源网关与白名单，`backend/service.py` 管应用生命周期、授权、连接和路由组装 | 接口路径、授权、工作区、超时、释放 |
 | 工作台页面 | `workbench/src/main.tsx` 组装页面，领域交互放到对应页面文件 | 路由、加载失败、重试、窄屏和键盘 |
 
+## 本地存储异常
+
+工作台未单独处理的 SQLite 异常返回 503。按请求操作区分 content.storage（正文）、usage.storage（模型用量）、reading.storage（阅读标记）、research.storage（选题）、draft.storage（草稿），其他操作使用 local.storage。代码标识受影响的操作，具体库表仍需核对。日志只记录错误码、请求方法、路由模板和异常类型。
+
 ## 本地引用边界
 
 ParagraphReference.tsx 在 localStorage 中按工作区和新闻编号记录正文版本与非空行号。ArticleContent.tsx 仅在版本相同时从当前正文取段落。选题展开时 GET content 携带 expected 新闻版本，service.py 比对新闻快照，冲突时返回 409。选题不提供正文删除入口。
