@@ -102,6 +102,8 @@ def verify_report_storage(store):
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("Integration checks require assertions. Disable Python optimization.")
     parser = argparse.ArgumentParser()
     parser.add_argument("mysqld", type=Path)
     parser.add_argument("--bench-reading", action="store_true")
@@ -131,12 +133,17 @@ def main():
                     continue
                 with connection.cursor() as cur:
                     cur.execute("SELECT @@datadir")
-                    assert Path(cur.fetchone()[0]).resolve() == (root / "data").resolve()
+                    if Path(cur.fetchone()[0]).resolve() != (root / "data").resolve():
+                        connection.close()
+                        raise RuntimeError("Unexpected MySQL data directory")
                 break
             else:
                 raise TimeoutError("Temporary server unavailable")
             try:
                 verify(cfg, root)
+                from tools.pipeline_smoke import verify_replay
+                verify_replay(replace(cfg, database="pipeline_fixture"), root, timeout=False)
+                verify_replay(replace(cfg, database="timeout_fixture"), root, timeout=True)
                 if args.bench_reading:
                     from tools.reading_benchmark import benchmark
                     connection.cursor().execute("USE fixture")

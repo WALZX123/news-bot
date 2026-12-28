@@ -12,6 +12,12 @@
 
 AI 调用的模型、提示版本、用量和输出预算随分析保存。可通过 `ai` 配置控制 Token、调用数和总时限。评分不完整时保留待处理记录。
 
+## 隔离验证重复投递
+
+从仓库根目录运行 `python -B tools/integration_mysql.py "C:/Program Files/MySQL/MySQL Server 8.0/bin/mysqld.exe"`，按本机安装位置替换路径。不要使用 -O 或 PYTHONOPTIMIZE，关闭断言会使检查失效，入口会拒绝运行。
+
+脚本启动临时 MySQL 和本地 RSS 服务。正常回执和读超时分别使用独立库，每个场景按两个镜像地址采集同一条新闻。模型与钉钉 HTTP 请求由测试替身处理。每个场景应只有一次入库、一次模型请求、一次消息提交。超时场景应先记录 unknown，再模拟人工确认。日志中的 DingTalk delivery unknown (transport) 是该场景的预期输出，最终应看到两行 RSS replay 通过并正常退出。
+
 ## 送达未知
 
 外部发送和本地数据库无法组成一个原子事务。“远端收到但客户端超时”需要人工核对。先用 `--check-db` 找到未知批次，核对钉钉群里的实际消息、时间、标题和批次新闻 ID。
