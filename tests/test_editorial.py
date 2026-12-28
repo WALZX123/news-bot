@@ -25,6 +25,50 @@ class EditorialTests(TestCase):
             self.storage.save_news(f"https://example.org/{number}", f"Title {number}", "Feed excerpt", "Fixture", utc())
         self.rows = self.storage.get_pending_news()
 
+    def test_automatic_summary_reserves_limit_for_new_information(self):
+        from src.editorial import summarize_recent
+
+        self.config.summary_limit = 1
+        for i, excerpt in enumerate(("", "   ", "  Title   only ", "\n\t")):
+            self.storage.save_news(f"https://example.org/no-excerpt/{i}", "Title only", excerpt, "Fixture", utc())
+        metrics = {}
+        with patch("src.analyzer.summarize_articles", return_value={}) as provider:
+            summarize_recent(self.config, self.storage, metrics=metrics)
+            provider.assert_called_once()
+            group = provider.call_args.args[0]
+            self.assertEqual([row["summary"] for row in group], ["Feed excerpt"])
+            self.assertEqual(metrics["attempted"], 1)
+
+    def test_automatic_summary_can_pass_a_full_page_of_repeated_titles(self):
+        from src.editorial import summarize_recent
+
+        with self.storage.cursor(write=True) as cursor:
+            for i in range(240):
+                cursor.execute("""INSERT INTO news_items(title,summary,created_at,published_at)
+                                  SELECT 'repeat','repeat',created_at,published_at FROM news_items WHERE id=2""")
+        with patch("src.analyzer.summarize_articles", return_value={}) as provider:
+            summarize_recent(self.config, self.storage)
+            provider.assert_called_once()
+            self.assertEqual({row["id"] for row in provider.call_args.args[0]}, {1, 2})
+
+    def test_unknown_manual_receipt_does_not_send_twice(self):
+        preview = prepare_publication(self.config, self.rows, "Manual")
+        with patch("src.sender.send_to_dingtalk", side_effect=sender.DeliveryUnknownError("timeout")) as send:
+            for _ in range(2):
+                self.assertEqual(publish(self.config, self.storage, preview["id"])["status"], "unknown")
+            send.assert_called_once()
+
+    def test_empty_excerpt_does_not_call_model_unless_requested(self):
+        from src.editorial import summarize_recent
+
+        with self.storage.cursor(write=True) as cursor:
+            cursor.execute("UPDATE news_items SET summary=''")
+        with patch("src.analyzer.summarize_articles", return_value={}) as provider:
+            self.assertEqual(summarize_recent(self.config, self.storage), 0)
+            provider.assert_not_called()
+            summarize(self.config, [dict(self.rows[0], summary="")], force=True)
+            provider.assert_called_once()
+
     def test_article_summary_is_cached_and_follows_the_captured_text(self):
         story = self.rows[0]
         evidence = [{"field": "excerpt", "quote": "Feed excerpt"}]

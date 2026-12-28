@@ -188,7 +188,7 @@ export function SettingsPanel({ request }: { request: Request }) {
           <NumberField label="新闻新鲜度（小时）" name="max_news_age_hours" initial={schedule.max_news_age_hours} min={1} max={8760} />
           <NumberField label="采集总时限（秒）" name="fetch_task_timeout" initial={schedule.fetch_task_timeout} min={1} max={600} />
         </div>
-        <label className="desk-confirm"><input name="auto_summarize" type="checkbox" defaultChecked={schedule.auto_summarize} />完整模式在推送窗口内自动生成单篇 AI 摘要</label>
+        <label className="desk-confirm"><input name="auto_summarize" type="checkbox" defaultChecked={schedule.auto_summarize} />完整模式在推送窗口内自动生成单篇 AI 摘要（跳过无摘录或摘录与标题相同的新闻）</label>
         <label className="desk-confirm"><input name="incremental_mode" type="checkbox" defaultChecked={schedule.incremental_mode} />自动选稿时减少与已发内容相似的新闻</label>
         <label>AI 兴趣描述<textarea name="ai_interests" rows={5} maxLength={10000} defaultValue={schedule.ai_interests} /></label>
         <div className="operation-actions"><button type="submit" className="button primary" disabled={saving}>保存调度参数</button></div>

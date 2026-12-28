@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager
 from datetime import timedelta
 from hashlib import sha256
+from itertools import islice
 import json
 from pathlib import Path
 import sqlite3
@@ -11,6 +12,7 @@ from uuid import uuid4
 from . import analyzer, sender
 from .diagnostics import failure_code
 from .storage import db_time, utc
+from .summary_validation import has_new_excerpt
 from .url_safety import normalize_http_url
 
 
@@ -121,30 +123,49 @@ def summarize(config, rows, *, force=False, metrics=None):
     return written
 
 
-def summarize_recent(config, storage, *, metrics=None):
-    with storage.cursor(dictionary=True) as cursor:
-        cursor.execute("""SELECT id,title,summary,url FROM news_items
-            WHERE COALESCE(published_at,created_at)>= %s
-              AND COALESCE(skip_reason,'') NOT LIKE %s ORDER BY created_at DESC,id DESC LIMIT 240""",
-            (db_time(utc() - timedelta(hours=config.max_news_age_hours)), "operator_archived:%"))
-        articles = cursor.fetchall()
-    if not articles or not config.ai.api_key:
-        return 0
+def _recent_pages(config, storage):
+    cutoff = db_time(utc() - timedelta(hours=config.max_news_age_hours))
+    params = (cutoff, "operator_archived:%")
+    before = ""
+    for _ in range(4):  # Bound background work even when the cache covers every candidate.
+        with storage.cursor(dictionary=True) as cursor:
+            cursor.execute(f"""SELECT id,title,summary,url,created_at FROM news_items
+                WHERE COALESCE(published_at,created_at)>= %s
+                  AND TRIM(COALESCE(summary,'')) <> ''
+                  AND COALESCE(skip_reason,'') NOT LIKE %s {before}
+                ORDER BY created_at DESC,id DESC LIMIT 240""", params)
+            page = cursor.fetchall()
+        if not page:
+            break
+        yield [row for row in page if has_new_excerpt(row)]
+        if len(page) < 240:
+            break
+        before = "AND (created_at,id) < (%s,%s)"
+        params = (cutoff, "operator_archived:%", page[-1]["created_at"], page[-1]["id"])
+
+
+def _uncached(config, articles):
+    if not articles:
+        return
     with editorial_db(config) as db:
         slots = ",".join("?" for _ in articles)
         snapshots = {article: (fingerprint, state, lease) for article, fingerprint, state, lease in
                      db.execute(f"""SELECT article,fingerprint,state,lease FROM summaries
                           WHERE workspace=? AND article IN ({slots})""",
                                 (_workspace(config), *(row["id"] for row in articles)))}
-    pending = []
     now = time.time()
     for row in articles:
         saved = snapshots.get(row["id"])
         if not saved or saved[0] != _fingerprint(row) or (saved[1] != "ready" and saved[2] <= now):
-            pending.append(row)
-        if len(pending) == config.summary_limit:
-            break
-    return summarize(config, pending, metrics=metrics)
+            yield row
+
+
+def summarize_recent(config, storage, *, metrics=None):
+    if not config.ai.api_key:
+        return 0
+    candidates = (row for page in _recent_pages(config, storage) for row in _uncached(config, page))
+    pending = list(islice(candidates, config.summary_limit))
+    return summarize(config, pending, metrics=metrics) if pending else 0
 
 
 class PublicationConflict(RuntimeError):

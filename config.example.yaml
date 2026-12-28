@@ -45,6 +45,7 @@ push_time_window:
   end: 24
 incremental_mode: false
 ai_interests: ""
+# 仅后台单篇摘要跳过无摘录或摘录重复标题的新闻。
 auto_summarize: true
 summary_limit: 16
 keywords:

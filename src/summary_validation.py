@@ -1,9 +1,18 @@
 """Build article inputs and validate each summary against its own captured text."""
 
 
+def _excerpt(row):
+    return " ".join((row["summary"] or "")[:850].split())
+
+
+def has_new_excerpt(row):
+    excerpt = _excerpt(row)
+    return bool(excerpt) and excerpt != " ".join((row["title"] or "").split())
+
+
 def payload(items):
     supplied = [{"id": row["id"], "title": " ".join((row["title"] or "")[:300].split()),
-                 "excerpt": " ".join((row["summary"] or "")[:850].split())}
+                 "excerpt": _excerpt(row)}
                 for row in items]
     return {
         "task": '仅根据给定标题和RSS摘录，为每篇写一段80到160字的中文事实摘要。材料不足则明确指出。'
