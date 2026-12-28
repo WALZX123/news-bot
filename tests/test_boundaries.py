@@ -137,6 +137,39 @@ class RSSBoundaryTests(unittest.TestCase):
             self.assertEqual(health['/bad']['parse_success'], 0)
             self.assertTrue(all(row['fail'] == 1 for row in health.values()))
 
+    def test_filters_and_legacy_wait_do_not_mislabel_a_source(self):
+        import sqlite3
+        from contextlib import closing
+        from src.fetcher import _write_health, get_source_health
+        source = RSSSource("a", "https://example.org/rss")
+        now = datetime.now(timezone.utc)
+        sample = dict(requested=True, parsed=True, entries=2, error="", items=[],
+                      elapsed_ms=12, filters={"expired": 2})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "health.sqlite3"
+            _write_health([(source, sample, now)], path)
+            self.assertEqual(get_source_health(path)["a"]["filters"], {"expired": 2})
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE source_health SET last_error='feed_cooldown'")
+            health = get_source_health(path)["a"]
+            self.assertIsNone(health["last_attempt"])
+            self.assertFalse(health["last_error"])
+            self.assertNotIn("filters", health)
+            self.assertEqual(health["success"], 1)
+
+    def test_source_byte_limit_is_scoped_and_bounded(self):
+        from src.config import AppConfig, validate_config
+        from src.fetcher import fetch_source
+        source = RSSSource("large", "https://example.org/rss", max_response_bytes=4194304)
+        cfg = AppConfig(rss_sources=[source])
+        validate_config(cfg)
+        self.assertEqual(cfg.rss_max_response_bytes, 2097152)
+        source.max_response_bytes = 10485761
+        with self.assertRaises(ValueError):
+            validate_config(cfg)
+        with self.assertRaises(ValueError):
+            fetch_source(source)
+
     def test_health_calendar_is_weighted_and_empty_is_a_success(self):
         from src.fetcher import _write_health, get_source_health
         from datetime import timedelta

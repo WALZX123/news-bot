@@ -28,7 +28,10 @@ type Summary = {
   configuration: { interval: number; start: number; end: number; interest: string };
 };
 type PeriodStats = { attempts:number; ok:number; ms:number; empty:number; returned:number };
-type Source = QualityRow & { periods:Record<string,PeriodStats>; last_ok:string|null; name: string; url: string | null; count: number; latest: string | null; checked: string | null; error: string | null;
+const filterLabels:Record<string,string> = {
+  expired:'超过时效', future:'时间超前', invalid_url:'链接无效', untitled:'缺标题', duplicate:'同源重复', unscanned:'已满额未扫描'
+};
+type Source = QualityRow & { filters?:Record<string,number>; periods:Record<string,PeriodStats>; last_ok:string|null; name: string; url: string | null; count: number; latest: string | null; checked: string | null; error: string | null;
   entries: number | null; returned: number | null; successes: number | null; failures: number | null; recent_count: number; recent_sent: number };
 type Batch = { id: string; status: string; news_count: number; error_code: string; created_at: string; updated_at: string; attempts: number; failures: number };
 type Preview = { status?: string; markdown?: string; visible_links?: number; analyzed?: number; truncated?: boolean; recorded?: boolean; message?: string };
@@ -259,8 +262,11 @@ function SourcesTable({rows, edit, browse}: {rows: Source[]; edit: (row: Source)
           <td>{row.local_body ? '已开启长文保存' : '仅摘录'}
             <div className="operation-note">缺失 {row.missing} · 可能截断 {row.at_limit}</div></td>
           <td><span className={'badge ' + (held(row) ? 'neutral' : row.error ? 'red' : row.checked ? 'green' : 'neutral')} title={row.error || undefined}><i />
-            {row.error ? issueNames[row.error] || '采集异常' : !row.checked ? '暂无抓取记录' : row.returned === 0 ? '源可用 · 无合格条目' : '最近抓取成功'}</span>
-            {row.checked && <div className="operation-note">{fmt(row.checked, true)} · 合格 {digits(row.returned ?? 0)}</div>}</td>
+            {row.error ? issueNames[row.error] || '采集异常' : !row.checked ? (row.last_ok ? '等待下次实测' : '暂无抓取记录') : row.returned === 0 ? '源可用 · 无合格条目' : '最近抓取成功'}</span>
+            {row.checked && <div className="operation-note">{fmt(row.checked, true)} · 合格 {digits(row.returned ?? 0)}</div>}
+            {!row.checked && row.last_ok && <div className="operation-note">上次成功 {fmt(row.last_ok, true)}</div>}
+            {!row.error && Object.entries(row.filters ?? {}).map(([key,count]) =>
+              <div key={key} className="operation-note">{filterLabels[key] ?? key} {digits(count)}</div>)}</td>
           <td>{sample ? <><strong>{(100*rate(row)).toFixed(1)}% · {sample.ok}/{sample.attempts} 次</strong>
             <div className="operation-note">平均 {duration(row)} ms · 空源 {sample.empty} 次 · 合格 {sample.returned} 条</div></> : <div>本期 —</div>}
             累计 {reliability === null ? '—' : <>{new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:1}).format(reliability)}

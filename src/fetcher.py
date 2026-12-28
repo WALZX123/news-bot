@@ -6,7 +6,7 @@ than using environment proxies that could re-resolve a checked hostname.
 """
 import calendar
 from contextlib import closing
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -69,6 +69,14 @@ def get_source_health(health_path=None):
         result = {row['name']: dict(row) for row in conn.execute('SELECT * FROM source_health')}
         for data in result.values():
             data.pop('name')
+            # Earlier versions overwrote the last observation with a local wait.
+            if data["last_error"] in COOLDOWNS:
+                data.update(last_error="", last_attempt=None, returned=None, entries=None)
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='source_filters'").fetchone():
+            for row in conn.execute("SELECT * FROM source_filters"):
+                data = result.get(row["name"])
+                if data and data["last_attempt"] == row["observed"]:
+                    data["filters"] = {k: row[k] for k in FILTER_KEYS if row[k]}
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='source_daily'").fetchone():
             return result
         today = datetime.now(BEIJING).date()
@@ -91,16 +99,19 @@ def get_source_health(health_path=None):
 BEIJING = timezone(timedelta(hours=8))
 
 
+FILTER_KEYS = ("expired", "future", "invalid_url", "untitled", "duplicate", "unscanned")
 COOLDOWNS = {"feed_cooldown", "site_cooldown"}
 
 
 def _write_health(records, health_path):
     path = _health_path(health_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    totals, daily = [], []
+    totals, daily, filters = [], [], []
     for source, metrics, now in records:
         if metrics["error"] in COOLDOWNS:
             continue
+        counts = metrics.get("filters", {})
+        filters.append((source.name, now.isoformat(), *(counts.get(k, 0) for k in FILTER_KEYS)))
         success = int(not metrics['error'])
         empty = int(success and metrics['parsed'] and not metrics['entries'])
         count = len(metrics['items'])
@@ -122,6 +133,10 @@ def _write_health(records, health_path):
             last_error=excluded.last_error, last_attempt=excluded.last_attempt,
             returned=excluded.returned, entries=excluded.entries''',
             totals)
+        conn.execute("""CREATE TABLE IF NOT EXISTS source_filters (
+            name TEXT PRIMARY KEY, observed TEXT, expired INTEGER, future INTEGER,
+            invalid_url INTEGER, untitled INTEGER, duplicate INTEGER, unscanned INTEGER)""")
+        conn.executemany("INSERT OR REPLACE INTO source_filters VALUES (?,?,?,?,?,?,?,?)", filters)
         conn.execute('''CREATE TABLE IF NOT EXISTS source_daily (
             name TEXT, day TEXT, attempts INTEGER, ok INTEGER, ms INTEGER, empty INTEGER,
             returned INTEGER, last_ok TEXT, PRIMARY KEY(day,name))''')
@@ -275,23 +290,30 @@ def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hour
             raise FetchError('invalid_feed')
         metrics.update(parsed=True, entries=len(feed.entries))
         seen = set()
+        rejected = metrics["filters"] = Counter()
         for index, entry in enumerate(feed.entries):
             if len(metrics["items"]) >= 10:
+                rejected["unscanned"] = len(feed.entries) - index
                 break
             title = html.unescape(re.sub(r'<[^>]+>', '', entry.get('title', ''))).strip()[:1000]
             try:
                 url = normalize_http_url(entry.get('link', '').strip())
             except UnsafeURLError:
+                rejected["invalid_url"] += 1
                 continue
             if index < 10 and source.local_body and title:
                 body = extract(entry)
                 if body:
                     metrics.setdefault("bodies", []).append((source, url, title, body))
             published = _parse_date(entry.get('published_parsed')) or _parse_date(entry.get('updated_parsed'))
-            if published and (published < now - timedelta(hours=max_news_age_hours)
-                              or published > now + timedelta(minutes=5)):
+            if published and published < now - timedelta(hours=max_news_age_hours):
+                rejected["expired"] += 1
+                continue
+            if published and published > now + timedelta(minutes=5):
+                rejected["future"] += 1
                 continue
             if not title or url in seen:
+                rejected["untitled" if not title else "duplicate"] += 1
                 continue
             summary = feed_excerpt(entry)
             metrics['items'].append(NewsItem(title, url, summary, source.name, published))
@@ -314,6 +336,8 @@ def fetch_source(source: RSSSource, timeout=15, *, allow_private_hosts=None,
     if (not isinstance(source, RSSSource) or not isinstance(source.name, str)
             or not source.name.strip() or len(source.name) > 128):
         raise ValueError('RSS source must have a name')
+    if source.max_response_bytes is not None:
+        max_response_bytes = source.max_response_bytes
     for value, low, high in ((timeout, .01, 120), (task_timeout, .01, 600),
                             (max_news_age_hours, 1, 8760), (max_response_bytes, 1, 10485760)):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:

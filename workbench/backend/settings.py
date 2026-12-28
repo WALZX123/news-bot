@@ -330,7 +330,12 @@ def probe_source(path, data):
     _, _, settings = _snapshot(path)
     try:
         with TemporaryDirectory() as directory:
-            items = fetch_source(RSSSource(data.name.strip() or "试抓", data.url.strip()),
+            source = RSSSource(data.name.strip() or "试抓", data.url.strip())
+            for saved in settings.rss_sources:
+                if (saved.name, saved.url) == (source.name, source.url):
+                    source.max_response_bytes = saved.max_response_bytes
+                    break
+            items = fetch_source(source,
                                  min(settings.request_timeout, 8),
                                  allow_private_hosts=settings.allow_private_rss_hosts,
                                  max_news_age_hours=settings.max_news_age_hours,

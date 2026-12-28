@@ -51,6 +51,8 @@ python -B tools/database_snapshot.py --restore backups/news-before-upgrade.json 
 
 只恢复自己生成并保管的可信备份，工具不是上传文件执行接口。先在新库核对表数、行数、关键状态、批次/回执和时间语义，再决定切换配置。升级前旧版快照仍需按旧时区初始化。恢复失败时保留目标库用于核验，不会自动删除用户库。
 
+恢复验收时可再导出新库，按表比对列名和全部行（保留重复行，忽略记录顺序）。MySQL 快照不包含 runtime 下的 editorial、model-usage、rss-access、source-health 以及 workbench/runtime 下的 drafts 等 SQLite 文件。对每个现存库使用 SQLite 在线备份接口复制到私密目录，对副本运行 PRAGMA quick_check，保存 SHA-256。各文件分别取快照，不保证跨库同一时刻；需要一致切换时应暂停所有写入。
+
 ## 配置保存失败
 
 保存先做完整校验，持有排他 `.lock`，写入独立字节备份，最后原子替换；编辑器摘要冲突要求重载。进程在保存过程中崩溃可能留下 `.lock`。先确认没有保存任务或其他编辑进程，备份当前文件后再移走这个**确切锁文件**，不能递归清理目录。不要为了恢复而删 `.bak`。

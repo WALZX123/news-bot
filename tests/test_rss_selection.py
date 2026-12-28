@@ -38,4 +38,5 @@ class RSSSelectionTests(TestCase):
                        2097152, 0, now, None)
         result = pipe.send.call_args.args[0]
         self.assertFalse(result["error"])
+        self.assertEqual(dict(result["filters"]), {"expired": 10, "unscanned": 3})
         self.assertEqual([x.title for x in result["items"]], [str(i) for i in range(10, 20)])

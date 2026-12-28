@@ -481,6 +481,7 @@ async def load_sources():
             "recent_count": news.get("recent_count", 0), "recent_sent": news.get("recent_sent", 0),
             "periods": health.get("periods", {}), "last_ok": health.get("last_ok"),
             "checked": health.get("last_attempt"), "error": health.get("last_error"),
+            "filters": health.get("filters", {}),
             "entries": health.get("entries"), "returned": health.get("returned"),
             "successes": health.get("success"), "failures": health.get("fail"),
         })

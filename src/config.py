@@ -64,6 +64,7 @@ class RSSSource:
     name: str = ""
     url: str = ""
     local_body: bool = False
+    max_response_bytes: int | None = None
 
 
 @dataclass
@@ -209,6 +210,8 @@ def validate_config(cfg: AppConfig) -> AppConfig:
             raise ValueError("rss_sources entries must be RSS sources")
         _string(source.name, "rss_sources.name", required=True, limit=128)
         _string(source.url, "rss_sources.url", required=True)
+        if source.max_response_bytes is not None:
+            _number(source.max_response_bytes, "rss_sources.max_response_bytes", 1024, 10485760)
         if type(source.local_body) is not bool:
             raise ValueError("local_body must be a boolean")
         validate_network_url(source.url, cfg.allow_private_rss_hosts, resolve=False)
