@@ -21,13 +21,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .database import NewsDatabase
-from . import drafts as draft_routes, research, research_store
-from .reading import Reading, filter_clause
-
+# Route modules import src transitively, even when launched from workbench/.
 ROOT = Path(__file__).resolve().parents[1]
 BOT = Path(os.environ.get("NEWS_BOT_HOME", ROOT.parent)).resolve()
 sys.path.insert(0, str(BOT))
+
+from .database import NewsDatabase
+from . import drafts as draft_routes, research, research_store
+from .reading import Reading, filter_clause
 from .news_management import ARCHIVE_PATTERN, NewsConflict, change_news, edit_values, revision
 from .related import EVENT_WINDOW, MAX_CANDIDATES, article_time, related_stories
 from src import article_content, usage as model_usage

@@ -1,9 +1,19 @@
 ﻿import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 
 class LauncherTests(unittest.TestCase):
+    def test_service_import_from_workbench(self):
+        # A fresh interpreter must not inherit the repository root from the test runner.
+        result = subprocess.run(
+            [sys.executable, "-E", "-B", "-c", "import backend.service"],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+
     def test_navigation_entries(self):
         root = Path(__file__).resolve().parents[2]
         frontend = (root / "workbench/src/main.tsx").read_text(encoding="utf8")
