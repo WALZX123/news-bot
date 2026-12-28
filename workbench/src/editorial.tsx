@@ -129,11 +129,13 @@ export function CollectControl({request, completed}: {request: Request; complete
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
+  const waiting = value?.stages?.find(step => step.stage === 'collection')?.failed_sources
+    ?.filter(row => row.code === 'feed_cooldown' || row.code === 'site_cooldown').length ?? 0;
   return <><section className="card editorial-collect">
     <div><strong>立即采集 · 仅入库</strong><p>{value?.status === 'running' ? '正在采集…'
       : value?.status === 'idle' || !value ? '遵守站点访问间隔，不调用模型，不向钉钉发送消息。'
       : typeof value.inserted === 'number' && value.status !== 'busy'
-        ? '取回 ' + (value.fetched ?? 0) + ' 条 · 新增 ' + value.inserted + ' 条 · 异常或受限 ' + (value.errors ?? 0)
+        ? '取回 ' + (value.fetched ?? 0) + ' 条 · 新增 ' + value.inserted + ' 条 · 冷却中 ' + waiting + ' 路 · 其他异常或受限 ' + Math.max(0, (value.errors ?? 0) - waiting)
         : value.message}</p></div>
     <button className="button secondary" onClick={collect} disabled={busy || value?.status === 'running'}><RefreshCw size={16} />立即采集</button>
     {(error || problem) && <p className="operation-alert error" role="alert">{error || problem}</p>}

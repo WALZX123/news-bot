@@ -25,9 +25,28 @@ def retry_seconds(value):
         return 3600
 
 
+def _matches(pattern, target):
+    """Match literal segments in order. Only raw * and a final $ are special."""
+    exact = pattern.endswith("$")
+    parts = [unquote(part) for part in pattern.removesuffix("$").split("*")]
+    if len(parts) == 1:
+        return target == parts[0] if exact else target.startswith(parts[0])
+    if not target.startswith(parts[0]) or (exact and not target.endswith(parts[-1])):
+        return False
+    pos = len(parts[0])
+    end = len(target) - len(parts[-1]) if exact else len(target)
+    for part in parts[1:-1] if exact else parts[1:]:
+        if part:
+            start = target.find(part, pos, end)
+            if start < 0:
+                return False
+            pos = start + len(part)
+    return pos <= end
+
+
 def check_rules(text, target):
     # Conservative union of generic and NewsBot restrictions. Never let a
-    # permissive group override a matched prohibition. Wildcards use prefix.
+    # permissive group override a matched prohibition.
     agents = []
     directives = False
     gap = GAP
@@ -47,8 +66,7 @@ def check_rules(text, target):
         if not any(a == "*" or a.startswith("newsbot") for a in agents):
             continue
         if key == "disallow" and value:
-            prefix = unquote(value.partition("*")[0].rstrip("$"))
-            if unquote(target).startswith(prefix):
+            if _matches(value, unquote(target)) or _matches(value, target):
                 raise Deferred("robots_denied")
         if key in ("crawl-delay", "request-rate"):
             try:

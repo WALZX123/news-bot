@@ -270,13 +270,15 @@ def _source_worker(pipe, source, timeout, allow_private_hosts, max_news_age_hour
             raise FetchError('invalid_feed')
         metrics.update(parsed=True, entries=len(feed.entries))
         seen = set()
-        for entry in feed.entries[:10]:
+        for index, entry in enumerate(feed.entries):
+            if len(metrics["items"]) >= 10:
+                break
             title = html.unescape(re.sub(r'<[^>]+>', '', entry.get('title', ''))).strip()[:1000]
             try:
                 url = normalize_http_url(entry.get('link', '').strip())
             except UnsafeURLError:
                 continue
-            if source.local_body and title:
+            if index < 10 and source.local_body and title:
                 body = extract(entry)
                 if body:
                     metrics.setdefault("bodies", []).append((source, url, title, body))

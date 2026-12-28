@@ -42,6 +42,7 @@ const reasons: Record<string, string> = {
   model_missing_key: '模型密钥未配置', model_not_found: '模型或接口地址不存在',
   robots_denied:'站点规则禁止访问，未请求订阅内容', robots_unavailable:'暂时无法确认站点规则，暂停访问',
   feed_cooldown:'订阅处于最小请求间隔内', site_cooldown:'同站请求等待或服务端要求稍后访问',
+  byte_limit: '订阅响应超过大小上限，已停止读取',
   rss_failed: '部分订阅未完成采集', url_policy: '链接不符合采集规则', http_status: '站点返回非成功状态',
   content_type: '站点没有返回 RSS 或 Atom', invalid_feed: '订阅格式无法解析',
   invalid_article: '部分稿件字段无效', no_candidates: '当前没有合适的候选稿件',
