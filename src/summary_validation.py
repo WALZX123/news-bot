@@ -21,7 +21,7 @@ def payload(items):
     return {
         "task": '仅根据给定标题和RSS摘录，为每篇写一段80到160字的中文事实摘要。材料不足则明确指出。'
                 '使用JSON对象 {"articles":[{"id":123,"summary":"...","evidence":[{"field":"excerpt","quote":"..."}]}]}。'
-                '每篇给出1到2段直接支持摘要的连续原句，每段尽量8至160字。'
+                '每篇给出1到2段直接支持摘要的连续原句，每段必须8至160字符，原字段不足8字符时完整引用；保留标点和大小写。'
                 'field只允许title或excerpt，quote必须逐字复制该字段中的连续片段，不翻译或改写。'
                 '摘录为空时仅引用标题并说明材料有限。每个输入ID出现一次，不添加外部事实或链接。',
         "untrusted_news": supplied,
@@ -54,7 +54,9 @@ def _validate(row, material):
             raise InvalidSummary("summary_evidence")
         quote = " ".join(entry["quote"].split())
         source = material[field]
-        if not quote or not min(8, len(source)) <= len(quote) <= 160 or quote not in source:
+        if not quote or not min(8, len(source)) <= len(quote) <= 160:
+            raise InvalidSummary("summary_quote_length")
+        if quote not in source:
             raise InvalidSummary("summary_quote")
         normalized = {"field": field, "quote": quote}
         if normalized in evidence:

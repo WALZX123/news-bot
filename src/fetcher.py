@@ -91,11 +91,16 @@ def get_source_health(health_path=None):
 BEIJING = timezone(timedelta(hours=8))
 
 
+COOLDOWNS = {"feed_cooldown", "site_cooldown"}
+
+
 def _write_health(records, health_path):
     path = _health_path(health_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     totals, daily = [], []
     for source, metrics, now in records:
+        if metrics["error"] in COOLDOWNS:
+            continue
         success = int(not metrics['error'])
         empty = int(success and metrics['parsed'] and not metrics['entries'])
         count = len(metrics['items'])
@@ -185,7 +190,7 @@ def _read_feed(source, timeout, allow_private_hosts, max_response_bytes, deadlin
             retry = retry_seconds(response.getheader('Retry-After'))
             if response.status in (401, 403, 429, 503) or retry:
                 pause[0] = max(pause[0], retry, 86400 if response.status in (401,403) else 3600)
-                raise Deferred('site_cooldown')
+                raise Deferred('server_backoff')
 
         def robots(pause):
             with closing(connection_type(parsed.hostname, port, timeout=remaining)) as probe:
@@ -352,8 +357,12 @@ def fetch_source(source: RSSSource, timeout=15, *, allow_private_hosts=None,
         logger.error('RSS source health persistence failed')
         raise FetchError('RSS source health persistence failed', code="health_storage") from None
     if metrics['error']:
-        logger.warning('RSS source failed (%s)', metrics['error'])
-        raise FetchError('RSS source failed: ' + metrics['error'], code=metrics['error'])
+        code = metrics['error']
+        if code in COOLDOWNS:
+            logger.info('RSS source skipped (%s)', code)
+            raise FetchError('RSS source skipped: ' + code, code=code)
+        logger.warning('RSS source failed (%s)', code)
+        raise FetchError('RSS source failed: ' + code, code=code)
     return metrics['items']
 
 

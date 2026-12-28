@@ -6,7 +6,7 @@ from urllib.parse import urlsplit, urlunsplit
 from pathlib import Path
 
 from . import analyzer, article_content, fetcher, sender
-from .diagnostics import RunTrace
+from .diagnostics import RunTrace, describe_issues, record_collection
 from . import selection
 from .selection import keyword_match as keyword_match  # Compatibility for existing script imports.
 from .storage import Storage, json_ready, utc
@@ -168,11 +168,9 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
                     health_path=str(Path(config.config_path).parent/'runtime'/'source-health.sqlite3')
                                 if getattr(config,'config_path','') else None)
                 step["fetched"] = result['fetched'] = len(fetched)
-                failures = getattr(fetched, "failures", 0)
-                result["errors"] += failures
-                if failures:
-                    collection_failed = failures == len(config.rss_sources)
-                    step.update(status="failed" if collection_failed else "partial", code="rss_failed", failed_sources=getattr(fetched, "failed_sources", []))
+                result["errors"] += record_collection(step, fetched, len(config.rss_sources))
+                collection_failed = step["status"] == "failed"
+                result["cooldown"] = step.get("cooldown", 0)
             with trace.stage("ingestion") as step:
                 unique = {}
                 for item in fetched:
@@ -208,6 +206,8 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
                 return dict(result, status="failed", message="采集或入库失败，未消费待处理记录")
             if result["errors"]:
                 return dict(result, status="partial", message="部分来源或稿件处理失败，其余采集结果已保存")
+            if result.get("cooldown") and result["cooldown"] == len(config.rss_sources):
+                return dict(result, status="skipped", message="全部来源正在冷却，未重复请求")
             return dict(result, status="succeeded", message="采集已入库；待分析记录保留")
 
         def window_open():
@@ -295,4 +295,5 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
         if result['errors'] and result['status'] not in ('failed','partial'):
             result.update(status='partial' if result['sent'] or result['report_count'] or result.get('summaries') else 'failed',
                           message='本轮部分步骤失败；已保存实际结果并保留可重试任务')
+        describe_issues(result)
         return result

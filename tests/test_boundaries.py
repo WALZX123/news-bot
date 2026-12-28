@@ -92,7 +92,7 @@ class RSSBoundaryTests(unittest.TestCase):
         routes = {"observed": seen, "/robots.txt": (200, {}, b"User-agent: *\nDisallow: /blocked*"),
                   "/limited": (429, {"Retry-After":"7200"}, b"")}
         with tempfile.TemporaryDirectory() as directory, self.feed_server(routes) as base:
-            for name, code in (("blocked.xml", "robots_denied"), ("limited", "site_cooldown"),
+            for name, code in (("blocked.xml", "robots_denied"), ("limited", "server_backoff"),
                                ("other.xml", "site_cooldown"), ("limited", "feed_cooldown")):
                 with self.assertRaises(FetchError) as error:
                     fetch_source(RSSSource(name, base+"/"+name), allow_private_hosts=["127.0.0.1"],

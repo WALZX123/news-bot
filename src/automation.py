@@ -247,7 +247,7 @@ def run_scheduler(config, get_config, execute, *, interval=None, collect_only=Fa
                     recorder.join()
                 outcome = {field: result[field] for field in (
                     "status", "message", "fetched", "inserted", "selected", "sent", "errors",
-                    "report_count", "batch_id", "model_usage", "visible_links", "summaries", "summary_error", "stages",
+                    "report_count", "cooldown", "batch_id", "model_usage", "visible_links", "summaries", "summary_error", "stages",
                 ) if field in result}
                 outcome.update(started_at=start.isoformat(), finished_at=now().isoformat(), mode=state["mode"])
                 state["recent_runs"] = [outcome, *state["recent_runs"]][:50]

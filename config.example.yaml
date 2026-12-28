@@ -15,7 +15,7 @@ ai:
   api_key: ""
   api_key_ref: ""
   base_url: ""
-  model: deepseek-v4-pro
+  model: deepseek-flash
   max_tokens: 8192
   timeout_seconds: 60
   input_max_chars: 80000

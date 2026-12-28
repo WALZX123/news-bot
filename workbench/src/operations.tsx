@@ -24,7 +24,7 @@ type Settings = {
 };
 type Run = {
   started_at: string; mode: 'collect' | 'full'; status: string; message?: string;
-  fetched?: number; inserted?: number; selected?: number; sent?: number; errors?: number;
+  fetched?: number; inserted?: number; selected?: number; sent?: number; errors?: number; cooldown?: number;
   report_count?: number; model_usage?: Usage[];
   visible_links?: number;
   stages?: Stage[];
@@ -285,7 +285,7 @@ export function AutomationPanel({ request }: { request: Request }) {
           <div className="run-counts"><span>采集 {run.fetched ?? 0}</span><span>入库 {run.inserted ?? 0}</span>
             <span>分析输入 {run.selected ?? 0}</span><span>已确认批次 {run.sent ? 1 : 0}</span>
             {typeof run.visible_links === 'number' && <span>消息原文链接 {run.visible_links}</span>}
-            <span>报告 {run.report_count ?? 0}</span><span>错误 {run.errors ?? 0}</span>
+            <span>报告 {run.report_count ?? 0}</span>{run.cooldown !== undefined && <span>冷却 {run.cooldown} 路</span>}<span>错误 {run.errors ?? 0}</span>
             <span>Token（输入 / 输出） {usageText(run.model_usage)}</span></div>
           <StageDetails stages={run.stages} usage={run.model_usage} />
         </article>)}

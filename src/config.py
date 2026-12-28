@@ -47,7 +47,7 @@ class AIConfig:
     api_key: str = ""
     api_key_ref: str = ""
     base_url: str = ""
-    model: str = "deepseek-v4-pro"
+    model: str = "deepseek-flash"
     max_tokens: int = 4096
     timeout_seconds: int = 60
     input_max_chars: int = 80000

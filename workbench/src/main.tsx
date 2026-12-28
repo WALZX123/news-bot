@@ -64,6 +64,7 @@ const reasonNames: Record<string, string> = {
   keywords: '关键词筛选', low_interest: '兴趣分不足', similar_sent_or_batch: '标题与已有报道相似',
 };
 const issueNames: Record<string, string> = {
+  server_backoff: '源站拒绝或要求稍后访问，已暂停请求',
   robots_denied:'站点禁止采集', robots_unavailable:'站点规则暂不可用', site_cooldown:'站点冷却中', feed_cooldown:'订阅访问间隔保护',
   byte_limit: '订阅响应超过大小上限，已停止读取',
   timeout: '请求超时', http_status: '来源返回非成功状态', unsafe_url: '链接不符合采集规则',

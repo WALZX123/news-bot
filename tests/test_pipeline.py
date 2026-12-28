@@ -120,6 +120,22 @@ class DurablePipelineTests(unittest.TestCase):
         self.sdk.assert_not_called()
         self.post.assert_not_called()
 
+    def test_cooldown_is_not_a_failed_request(self):
+        self.config.rss_sources = [object(), object()]
+        details = [{"source": "a", "code": "feed_cooldown"}, {"source": "b", "code": "site_cooldown"}]
+        for code, status, errors in [("site_cooldown", "skipped", 0), ("server_backoff", "failed", 1)]:
+            details[1]["code"] = code
+            with patch("src.fetcher.fetch_all", return_value=FetchBatch(failures=2, failed_sources=details)):
+                result = self.run_once(fetch_only=True)
+            self.assertEqual((result["status"], result["errors"], result["cooldown"]), (status, errors, 2-errors))
+
+    def test_combined_issues_preserve_delivery_warning(self):
+        from src.diagnostics import describe_issues
+        result = {"message": "核对投递", "stages": [
+            {"stage": "collection", "status": "failed"}, {"stage": "summaries", "status": "partial"}]}
+        describe_issues(result)
+        self.assertEqual(result["message"], "核对投递 异常环节：采集、摘要。")
+
     def test_collection_outcomes_and_cli_failure(self):
         with patch("src.fetcher.fetch_all", side_effect=TimeoutError):
             self.assertEqual(self.run_once(fetch_only=True)["status"], "failed")
