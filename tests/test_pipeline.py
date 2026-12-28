@@ -94,6 +94,21 @@ class DurablePipelineTests(unittest.TestCase):
         self.assertEqual(result['sent'],1)
         self.assertEqual(self.store.get_recent_sent_titles(self.now),['Novel semiconductor announcement'])
 
+    def test_malformed_output_retries_same_batch_only_when_due(self):
+        self.seed()
+        self.sdk.return_value.create.side_effect = lambda **kw: SimpleNamespace(
+            content=[SimpleNamespace(text="not JSON")], stop_reason="end_turn", usage=None)
+        failed = self.run_once()
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(self.store.get_unnotified_count(), 1)
+        self.sdk.return_value.create.side_effect = self.model_response
+        self.assertEqual(self.run_once()["sent"], 0)
+        self.sdk.return_value.create.assert_called_once()
+        self.post.assert_not_called()
+        retry = self.run_once(now=self.now + timedelta(minutes=5))
+        self.assertEqual((retry["batch_id"], retry["sent"]), (failed["batch_id"], 1))
+        self.post.assert_called_once()
+
     def test_collection_and_closed_window_do_not_start_model_stages(self):
         self.seed()
         self.config.auto_summarize = True

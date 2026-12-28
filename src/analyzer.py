@@ -125,7 +125,7 @@ def _parse_json(raw):
         def invalid_constant(value):
             raise ModelResponseError("Model returned a non-finite JSON number", code="invalid_json")
         return json.loads(value, object_pairs_hook=pairs, parse_constant=invalid_constant)
-    except (json.JSONDecodeError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         raise ModelResponseError("Model returned invalid JSON", code="invalid_json") from None
 
 
@@ -247,12 +247,24 @@ def _request_json(payload, config, operation, *, max_tokens=None):
               "latency_ms": round((time.perf_counter() - started) * 1000)}
     for field in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
         value = getattr(usage, field, None)
-        if type(value) is int and value >= 0:
+        # Leave room for calendar sums in SQLite's signed 64-bit accumulator.
+        if type(value) is int and 0 <= value < 2**31:
             record[field] = value
     state["usage"].append(record)
-    _settle(config, ticket, record)
-    if time.monotonic() > state["deadline"]:
+    try:
+        return _decode_response(response, record, state["deadline"])
+    except ModelResponseError as error:
+        record["error_code"] = error.code
+        raise
+    finally:
+        _settle(config, ticket, record)
+
+
+def _decode_response(response, record, deadline):
+    if time.monotonic() > deadline:
         raise ModelBudgetError("Model task time budget exceeded", code="budget_time")
+    if record["stop_reason"] == "invalid_response":
+        raise ModelResponseError("Malformed model response")
     if record["stop_reason"] != "end_turn":
         raise ModelResponseError("Model output incomplete or stopped unexpectedly", code="incomplete_model_output")
     raw = "".join(block.text for block in response.content if isinstance(getattr(block, "text", None), str))

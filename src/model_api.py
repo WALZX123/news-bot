@@ -17,16 +17,31 @@ class ModelClient:
             **options,
         })
         response.raise_for_status()
-        payload = response.json()
-        choice = payload["choices"][0]
-        raw_usage = payload.get("usage") or {}
+        try:
+            payload = response.json()
+        except (ValueError, RecursionError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        choices = payload.get("choices")
+        choice = choices[0] if isinstance(choices, list) and choices else None
+        message = choice.get("message") if isinstance(choice, dict) else None
+        raw_usage = payload.get("usage")
+        if not isinstance(raw_usage, dict):
+            raw_usage = {}
         usage = SimpleNamespace(input_tokens=raw_usage.get("prompt_tokens"),
                                 output_tokens=raw_usage.get("completion_tokens"),
                                 cache_read_input_tokens=raw_usage.get("prompt_cache_hit_tokens"))
-        reason = choice.get("finish_reason")
+        reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+        if not isinstance(message, dict):
+            reason = "invalid_response"
+        elif reason in ("stop", "end_turn"):
+            reason = "end_turn"
+        elif reason not in ("length", "content_filter", "tool_calls", "function_call"):
+            reason = "unknown"
         return SimpleNamespace(
-            content=[SimpleNamespace(text=choice["message"].get("content"))],
-            stop_reason="end_turn" if reason == "stop" else reason,
+            content=[SimpleNamespace(text=message.get("content") if isinstance(message, dict) else None)],
+            stop_reason=reason,
             usage=usage,
         )
 

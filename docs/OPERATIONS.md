@@ -2,6 +2,8 @@
 
 ## 日常检查
 
+模型请求超时或 HTTP 失败时保留预留量，调用层不立即重发。成功响应即使缺少候选、正文为空或生成的 JSON 无法解析，只要输入和输出用量完整有效，仍按返回值结算。遇到 invalid_model_response、invalid_json 或 incomplete_model_output 时先核对记录，勿根据失败状态认定未计费。
+
 状态字段 stop_reason 在持锁时为空。停止后 requested 表示收到停止请求，signal 表示调度器检测到退出信号，error 表示调度循环异常退出。若锁已释放而旧记录仍为 running 或 waiting，显示 unconfirmed。不能据此判定崩溃或重启。
 
 先运行 `./automation.ps1 -Action Status`。运行锁空闲时返回 stopped，历史文件里的 waiting 不能证明调度器在线。持锁运行或等待时，心跳缺失、无法解析或超前超过 45 秒会返回 invalid_clock，落后超过 45 秒返回 stalled。先核对系统时间、运行锁和启动日志，避免重复启动。
