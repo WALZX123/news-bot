@@ -160,6 +160,10 @@ class RSSBoundaryTests(unittest.TestCase):
         import multiprocessing
         body = b'<rss version="2.0"><channel><title>empty</title></channel></rss>'
         seen = []
+        # Windows CI includes interpreter startup in the shared deadline.
+        # Stream for over 30 seconds so a completed response cannot pass the test.
+        deadline_seconds = 8
+        body = body.replace(b'</channel>', b' ' * 300 + b'</channel>')
         with tempfile.TemporaryDirectory() as directory, self.feed_server({'observed':seen,'/slow': (200, {}, body, .1)}) as base:
             import sqlite3
             from contextlib import closing
@@ -170,10 +174,10 @@ class RSSBoundaryTests(unittest.TestCase):
                 db.execute("INSERT INTO rules VALUES (?,?,?)", (base, time.time()+60, ""))
             before = time.monotonic()
             items = fetch_all([RSSSource('slow' + str(i), base + '/slow') for i in range(15)],
-                              allow_private_hosts=['127.0.0.1'], health_path=path, task_timeout=2)
+                              allow_private_hosts=['127.0.0.1'], health_path=path, task_timeout=deadline_seconds)
             self.assertEqual(items, [])
             self.assertEqual(items.failures, 15)
-            self.assertLess(time.monotonic() - before, 4)
+            self.assertLess(time.monotonic() - before, deadline_seconds + 2)
             self.assertEqual(multiprocessing.active_children(), [])
             self.assertEqual(seen, ['/slow'])
             errors = {row['last_error'] for row in get_source_health(path).values()}

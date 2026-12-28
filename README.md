@@ -59,7 +59,7 @@
    Copy-Item config.example.yaml config.yaml
    ```
 
-2. 在 `config.yaml` 中填写本机 MySQL 的连接参数和订阅源。新安装使用独立的空数据库，初始化账号须有建库和建表权限。已有旧库先读[数据库迁移说明](docs/机器人使用说明.md#安装与配置)。
+2. 在 `config.yaml` 中填写本机 MySQL 的连接参数和订阅源。`config.example.yaml` 列出可选的 AI、硬件与电动汽车订阅，默认不启用。新安装使用独立的空数据库，初始化账号须有建库和建表权限。已有旧库先读[数据库迁移说明](docs/机器人使用说明.md#安装与配置)。
 
    ```powershell
    .\.venv\Scripts\python.exe -B main.py --init-db
