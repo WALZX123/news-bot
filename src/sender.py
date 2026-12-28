@@ -11,6 +11,7 @@ import requests
 
 from .config import DingTalkConfig
 from .related import digest_stories
+from .summary_validation import comparison_text, has_new_excerpt
 from .url_safety import normalize_http_url, UnsafeURLError
 
 logger = logging.getLogger("news_bot.sender")
@@ -70,18 +71,19 @@ def _short(value, limit):
 def _story_summary(item, evidence):
     """Prefer the digest summary, then the linked excerpt, without another model call."""
     sources = [evidence[key] for key in item.get("evidence_ids", []) if key in evidence]
-    excerpts = [" ".join((row.get("summary") or "").split()) for row in sources]
+    excerpts = [" ".join((row.get("summary") or "").split()) for row in sources if has_new_excerpt(row)]
     fallback = "材料不足，请查看原文。"
     if sources and not any(excerpts):
         return fallback
-    title = " ".join(item.get("title", "").split())
+    titles = {comparison_text(row.get("title")) for row in sources}
+    titles.add(comparison_text(item.get("title")))
     for value in [item.get("summary"), item.get("brief"), *excerpts]:
         text = " ".join((value or "").split())
-        if not text or text in {fallback, title}:
+        if not text or text == fallback or comparison_text(text) in titles:
             continue
         if len(text) > 80:
             end = max(text.rfind(mark, 0, 80) for mark in "。！？")
-            if end >= 0 and text[:end + 1] != title:
+            if end >= 0 and comparison_text(text[:end + 1]) not in titles:
                 text = text[:end + 1]
         return _short(text, 80)
     return fallback

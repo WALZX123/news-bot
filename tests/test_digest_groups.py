@@ -18,6 +18,29 @@ def digest(second="星海科技正式发布新一代云平台！", stamp="2026-1
 
 
 class DigestGrouping(unittest.TestCase):
+    def test_repeated_title_cannot_borrow_another_publishers_excerpt(self):
+        data = digest()
+        lead = data["_evidence"][1]
+        lead["summary"] = "  " + lead["title"] + "  "
+        before = deepcopy(data)
+        payload = delivery_payload(data, 2)
+        self.assertNotIn("摘要1", payload["markdown"])
+        self.assertIn("材料不足，请查看原文。", payload["markdown"])
+        self.assertIn("摘要0", payload["markdown"])
+        self.assertEqual(["n0", "n1"], visible_article_ids(payload, data["_evidence"]))
+        self.assertEqual(before, data)
+
+    def test_multi_source_summary_repeating_a_title_uses_actual_excerpt(self):
+        data = digest()
+        first, other = data["_evidence"]
+        first["summary"] = first["title"] + "。"
+        story = data["top8"][0]
+        story.update(summary=first["title"], evidence_ids=["n0", "n1"], urls=[first["url"], other["url"]])
+        data["top8"] = [story]
+        text = delivery_payload(data, 2)["markdown"]
+        self.assertNotIn(first["title"], text)
+        self.assertIn(other["summary"], text)
+
     def test_ranked_summary_and_all_originals_survive_without_mutation(self):
         data = digest()
         before = deepcopy(data)
@@ -38,7 +61,8 @@ class DigestGrouping(unittest.TestCase):
                 self.assertIn("摘要1", text)
 
     def test_conflicting_excerpts_and_same_publisher_do_not_merge(self):
-        for change in (dict(summary="取消发布。"), dict(summary="支持 3 种语言。"),
+        for change in (dict(summary="不支持多语言。"), dict(summary="星海科技正式发布新一代云平台"),
+                       dict(summary="取消发布。"), dict(summary="支持 3 种语言。"),
                        dict(source="甲"), dict(summary="")):
             data = digest()
             data["_evidence"][1].update(change)

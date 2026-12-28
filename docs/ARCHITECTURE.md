@@ -4,6 +4,8 @@
 
 ## 业务归属
 
+analyzer._evidence 逐条核对输入编号和原文链接。必填引用缺失链接时返回 invalid_evidence，可选观察和报告事件沿用各自的无效项处理规则。related 与 sender 复用 summary_validation 的摘录判断。自动简报摘要若复述来源标题，则优先使用有效摘录，材料不足时提示查看原文。
+
 自动单篇摘要由 editorial._recent_pages 按创建时间和编号倒序取候选，每页 240 条，每轮最多 4 页。summary_validation 复用模型摘录的 850 字符输入范围整理空白。_uncached 排除已有结果及未到期的处理任务，达到 summary_limit 即停止取数。更早的记录可能不在扫描范围内。
 
 src/automation.py 在调度循环退出时保存原因码，状态查询结合运行锁解释历史记录。工作台只显示返回的原因，不推断进程死因。

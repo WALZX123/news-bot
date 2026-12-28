@@ -7,6 +7,7 @@ import unicodedata
 from urllib.parse import parse_qsl, urlsplit
 
 from src.storage import utc
+from src.summary_validation import has_new_excerpt
 from src.url_safety import normalize_http_url
 
 EVENT_WINDOW = timedelta(hours=48)
@@ -230,10 +231,10 @@ def _digest_key(row):
         return None
     title = re.sub(r"正式(?=发布|推出|亮相)", "", title)
     excerpt = row.get("summary") or ""
-    if not excerpt.strip():
+    if not has_new_excerpt(row):
         return None
     figures = tuple(re.findall(r"[+−-]?\d+(?:\.\d+)?[%万亿元]?", excerpt))
-    qualifiers = tuple(re.findall(r"辟谣|澄清|否认|更正|修正|延期|撤回|取消|尚未|不实|并非", excerpt))
+    qualifiers = tuple(re.findall(r"辟谣|澄清|否认|更正|修正|延期|撤回|取消|尚未|不实|并非|不|未|无|否|没有", excerpt))
     return title, figures, qualifiers
 
 

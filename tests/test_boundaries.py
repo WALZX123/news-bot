@@ -376,6 +376,19 @@ class ModelBoundaryTests(unittest.TestCase):
                     'importance': '高', 'evidence_ids': ['n0']}], 'categories': {}, 'trends': [],
                 'deep_reads': [], 'data_highlights': [], 'sentiment': '中性', 'controversies': []}
 
+    def test_mixed_evidence_requires_a_link_for_every_source(self):
+        from src.analyzer import analyze_news, ModelResponseError
+        from src.config import AIConfig
+        output = self.analysis_output()
+        output["top8"][0]["evidence_ids"] = ["n0", "n1"]
+        rows = [{"title": "one", "url": "https://example.org/1", "source": "A"},
+                {"title": "two", "source": "B"}]
+        with patch("src.analyzer.ModelClient") as sdk:
+            sdk.return_value.create.return_value = model_response(output)
+            with self.assertRaises(ModelResponseError) as error:
+                analyze_news(rows, AIConfig(api_key="fixture"))
+            self.assertEqual(error.exception.code, "invalid_evidence")
+
     def test_malformed_model_shapes_and_evidence_do_not_escape_validation(self):
         from src.analyzer import analyze_news, ModelResponseError
         from src.config import AIConfig

@@ -366,9 +366,9 @@ def _evidence(item, lookup, *, title_key="title"):
     if not isinstance(ids, list) or not ids or len(ids) > 20 or any(
             not isinstance(key, str) or key not in lookup for key in ids) or len(set(ids)) != len(ids):
         raise ModelResponseError("Model evidence references must identify input news", code="invalid_evidence")
-    urls = list(dict.fromkeys(lookup[key]["url"] for key in ids if lookup[key]["url"]))
-    if not urls:
-        raise ModelResponseError("Model evidence has no original HTTP(S) link", code="invalid_evidence")
+    if any(not lookup[key]["url"] for key in ids):
+        raise ModelResponseError("Model evidence lacks an original HTTP(S) link", code="invalid_evidence")
+    urls = list(dict.fromkeys(lookup[key]["url"] for key in ids))
     item["evidence_ids"], item["urls"], item["url"] = ids, urls, urls[0]
     item["source"] = "、".join(dict.fromkeys(lookup[key]["source"] for key in ids))
 

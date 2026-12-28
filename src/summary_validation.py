@@ -2,12 +2,16 @@
 
 
 def _excerpt(row):
-    return " ".join((row["summary"] or "")[:850].split())
+    return " ".join((row.get("summary") or "")[:850].split())
+
+
+def comparison_text(value):
+    return " ".join((value or "").split()).rstrip("。！？.!? ")
 
 
 def has_new_excerpt(row):
-    excerpt = _excerpt(row)
-    return bool(excerpt) and excerpt != " ".join((row["title"] or "").split())
+    excerpt = comparison_text(_excerpt(row))
+    return bool(excerpt) and excerpt != comparison_text(row.get("title"))
 
 
 def payload(items):
