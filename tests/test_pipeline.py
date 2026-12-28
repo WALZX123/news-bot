@@ -300,6 +300,30 @@ class DurablePipelineTests(unittest.TestCase):
         self.assertEqual(self.run_once()['sent'],1)
         self.assertEqual(self.store.get_pending_news(),[])
 
+    def test_oversized_lead_respects_explicit_candidate_cap(self):
+        self.config.max_candidates_per_run = self.config.max_news_per_run = 1
+        self.config.ai.input_max_chars = 2000
+        self.seed("Short weather update", "short")
+        self.store.save_news("https://example.org/" + "x"*1850, "Long feature", "a"*500,
+                             "source", self.now, now=self.now)
+        self.assertEqual(self.run_once()["sent"], 0)
+        self.assertEqual(len(self.store.get_pending_news()), 2)
+        self.sdk.return_value.create.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_oversized_lead_does_not_block_a_one_story_digest(self):
+        self.config.max_news_per_run = 1
+        self.config.ai.input_max_chars = 2000
+        self.seed("Short weather update", "short")
+        self.store.save_news("https://example.org/" + "x"*1850, "Long feature", "a"*500,
+                             "source", self.now, now=self.now)
+        result = self.run_once()
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(self.store.get_recent_sent_titles(self.now), ["Short weather update"])
+        self.assertEqual([row["title"] for row in self.store.get_pending_news()], ["Long feature"])
+        self.sdk.return_value.create.assert_called_once()
+        self.post.assert_called_once()
+
     def test_old_oversized_retry_batch_shrinks_and_preserves_remaining_ids(self):
         for i in range(50):
             self.store.save_news('https://example.org/'+str(i)+'x'*1900,'A'*500+str(i),'中'*500,'source',self.now,now=self.now)

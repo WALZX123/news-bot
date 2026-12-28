@@ -1,7 +1,5 @@
 """One durable workflow for CLI and Web. Network effects have explicit outcomes."""
-import difflib
 import logging
-import re
 from contextlib import ExitStack, nullcontext
 from datetime import timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit
@@ -9,7 +7,8 @@ from pathlib import Path
 
 from . import analyzer, article_content, fetcher, sender
 from .diagnostics import RunTrace
-from .related import coverage, duplicate_key, title_key
+from . import selection
+from .selection import keyword_match as keyword_match  # Compatibility for existing script imports.
 from .storage import Storage, json_ready, utc
 from .news_records import validate_records as _valid_rows
 
@@ -17,18 +16,6 @@ logger = logging.getLogger('news_bot.pipeline')
 # The supported modern retention window has no Shanghai DST. This also works
 # on Windows installations without an IANA tzdata package.
 DISPLAY_ZONE = timezone(timedelta(hours=8), name='Asia/Shanghai')
-
-
-def keyword_match(keyword, text, threshold=.7):
-    """Literal keywords first, then configured word/window similarity."""
-    keyword, text = keyword.casefold(), text.casefold()
-    chinese = bool(re.search(r'[一-鿿]', keyword))
-    if chinese and keyword in text:
-        return True
-    if not chinese and re.search(r'\b' + re.escape(keyword) + r'\b', text):
-        return True
-    candidates = (text[i:i+len(keyword)] for i in range(max(0,len(text)-len(keyword)+1))) if chinese else re.findall(r'\w+', text)
-    return any(difflib.SequenceMatcher(None, keyword, token).ratio()>=threshold for token in candidates)
 
 
 def in_push_window(config, clock):
@@ -51,118 +38,8 @@ def normalize_url(value):
     return urlunsplit((part.scheme.lower(),netloc,part.path or '/',part.query,''))
 
 
-def _fit(config, items, operation):
-    # An individually oversized record must not starve later smaller records.
-    # Everything omitted here stays pending and can be processed after a budget
-    # change; no omitted ID is ever acknowledged as delivered.
-    for offset in range(len(items)):
-        fitted = analyzer.fit_news_to_budget(json_ready(items[offset:]),config.ai,
-            operation,interests=config.ai_interests)
-        if fitted:
-            ids={row['id'] for row in fitted}
-            return [row for row in items[offset:] if row['id'] in ids]
-    return []
-
-
-def _weight(item, config):
-    return next((weight for key, weight in (("tier1", 3), ("tier2", 2))
-                 if item["source"] in config.source_weights.get(key, [])), 1)
-
-
-def _rank(items, config):
-    if any("source_count" not in row or "source_weight" not in row for row in items):
-        counts = coverage(items)
-        for row in items:
-            row["source_count"] = counts[title_key(row["title"])]
-            row["source_weight"] = _weight(row, config)
-    items.sort(key=lambda row: (row.get("interest_score", 0), row["source_weight"] * row["source_count"],
-                                utc(row["published_at"] or row["created_at"])), reverse=True)
-    return items
-
-
-def _selection(rows):
-    return [{"news_id": row["id"], "independent_source_count": row["source_count"],
-             "publisher_count": row["source_count"], "source_weight": row["source_weight"],
-             "interest_score": row.get("interest_score")} for row in rows]
-
-
 def _claim(storage, rows, clock):
-    return storage.create_batch([r["id"] for r in rows], clock, selection=_selection(rows))
-
-
-def _select(config, storage, clock):
-    items, invalid = _valid_rows(storage.get_pending_news(limit=1000))
-    storage.skip_news(invalid,'invalid_legacy_record')
-    skipped = {"outside_news_age": [], "keywords": [], "similar_sent_or_batch": []}
-    eligible = []
-    for item in items:
-        published = utc(item['published_at'] or item['created_at'])
-        if not clock-timedelta(hours=getattr(config,'max_news_age_hours',72))<=published<=clock+timedelta(minutes=5):
-            skipped['outside_news_age'].append(item['id'])
-            continue
-        text = item['title']+' '+(item['summary'] or '')
-        kw = config.keywords
-        match = lambda word: keyword_match(word, text, kw.fuzzy_threshold/100)
-        if ((kw.include and not any(map(match,kw.include))) or
-            (kw.require and not all(map(match,kw.require))) or any(map(match,kw.exclude))):
-            skipped['keywords'].append(item['id'])
-            continue
-        eligible.append(item)
-    # Reserve one in five candidate slots for the oldest backlog at saturation.
-    cap = getattr(config, "max_candidates_per_run", 100)
-    oldest = eligible[:cap // 5] if len(items) == 1000 else []
-    reserved_ids = {row["id"] for row in oldest}
-    eligible.sort(key=lambda row: (row["id"] in reserved_ids, _weight(row, config),
-                                   utc(row["published_at"] or row["created_at"]), row["id"]), reverse=True)
-    history = {title_key(t) for t in storage.get_recent_sent_titles(clock)} if config.incremental_mode else set()
-    held = {title_key(t) for t in storage.get_batched_titles()} if config.incremental_mode else set()
-    groups = {}
-    candidates = []
-    for row in eligible:
-        key = duplicate_key(row["title"]) if config.incremental_mode else None
-        if key in held:
-            continue
-        if key in history:
-            skipped["similar_sent_or_batch"].append(row["id"])
-        elif config.incremental_mode and key in groups:
-            groups[key].append(row)
-        elif len(groups) < cap:
-            groups[key if key is not None else row["id"]] = [row]
-            candidates.append(row)
-    for reason, ids in skipped.items():
-        if ids:
-            storage.skip_news(ids, reason)
-    # Keep alternate reports pending until a representative is actually delivered.
-    counts = coverage([row for group in groups.values() for row in group])
-    for row in candidates:
-        row["source_count"] = counts[title_key(row["title"])]
-        row["source_weight"] = _weight(row, config)
-    eligible = _rank(candidates, config)
-    if config.max_news_per_run and not config.ai_interests:
-        eligible = eligible[:config.max_news_per_run]
-    if eligible:
-        fitted = _fit(config,eligible,'digest')
-        if not fitted:
-            raise analyzer.ModelBudgetError('No pending record fits the configured model budget')
-        eligible=fitted
-    if config.ai_interests and eligible:
-        scores = analyzer.score_news_items(json_ready(eligible), config.ai_interests, config.ai)
-        if len(scores)!=len(eligible) or any(isinstance(n,bool) or not isinstance(n,(int,float)) or not 0<=n<=10 for n in scores):
-            raise ValueError('Invalid interest scores')
-        selected, rejected = [], []
-        for item, score in zip(eligible,scores):
-            if score>=6:
-                item['interest_score'] = score
-                selected.append(item)
-            else:
-                rejected.append(item['id'])
-        if rejected:
-            storage.skip_news(rejected, 'low_interest')
-        eligible = selected
-    _rank(eligible,config)
-    limit = config.max_news_per_run
-    eligible = eligible[:limit] if limit else eligible
-    return _fit(config, eligible, 'analysis') if eligible else []
+    return storage.create_batch([r["id"] for r in rows], clock, selection=selection.snapshot(rows))
 
 
 def preview_digest(config, items, recent_titles, now, batched_titles=()):
@@ -181,7 +58,7 @@ def preview_digest(config, items, recent_titles, now, batched_titles=()):
             pass
 
     with analyzer.model_budget(config.ai):
-        chosen = _select(config, Snapshot(), now)
+        chosen = selection.select_news(config, Snapshot(), now)
         if not chosen:
             return {"status": "empty", "message": "没有符合当前筛选条件的新鲜新闻。"}
         analysis = analyzer.analyze_news(json_ready(chosen), config.ai)
@@ -199,7 +76,7 @@ def _prepare_digest_delivery(analysis, articles):
 
 def _timed_selection(config, storage, clock, trace):
     with trace.stage("selection") as step:
-        chosen = _select(config, storage, clock)
+        chosen = selection.select_news(config, storage, clock)
         step["selected"] = len(chosen)
         if not chosen:
             step.update(status="skipped", code="no_candidates")
@@ -356,7 +233,7 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
                             batch = _claim(storage, fresh, clock)
                     if batch is not None and batch['analysis'] is None:
                         valid,invalid=_valid_rows(batch['items'])
-                        fitted=_fit(config,valid,'analysis')
+                        fitted=selection.fit_batch(config, valid, 'analysis')
                         if len(fitted)!=len(batch['items']):
                             batch=storage.resize_analysis_batch(batch['id'],[row['id'] for row in fitted],clock)
                             storage.skip_news(invalid,'invalid_legacy_record')
@@ -372,7 +249,7 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
                                 try:
                                     storage.assert_pipeline_lock()
                                     analysis = analyzer.analyze_news(json_ready(batch['items']),config.ai)
-                                    saved = batch.get("selection") or _selection(_rank(batch["items"], config))
+                                    saved = batch.get("selection") or selection.ranked_snapshot(batch["items"], config)
                                     analysis["_selection"] = [r for r in saved if r["news_id"] in included_ids]
                                     analysis['_delivery'], included_ids = _prepare_digest_delivery(analysis, batch['items'])
                                     storage.set_batch_analysis(batch['id'], analysis, clock, included_ids=included_ids)
