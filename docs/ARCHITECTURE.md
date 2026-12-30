@@ -113,3 +113,7 @@ ArticleContent.tsx 只在浏览器中筛选段落。src/article_content.py 按�
 `python -B tools/check_project.py` 检查静态 Python 导入。核心层不能依赖 web 或 workbench，工作台后端业务文件不能反向导入 service，选题存储层不能导入 FastAPI 或选题路由。失败显示文件、行号和依赖名。动态导入、前端依赖和业务语义仍需评审。
 
 按 [开发准则](../CODING_STANDARDS.md) 选择回归。审阅时核对模块职责、异常是否可定位、敏感信息是否外泄、跨库和并发边界、前端及入口文档是否同步。现存发布、报告和采集路由仍在 service.py，后续按业务改动逐步拆出。
+
+## Windows 入口
+
+tools/Desktop.cs 仅负责页面选择与调用固定的 workbench/start.ps1。tools/build_desktop.py 在构建时从前端读取页面并与 Page 白名单核对。GUI 默认使用 AppWindow 打开 Chrome 独立窗口，CMD 仍以原方式打开标签页。两者共用现有启动锁、版本检查和本机地址检查。启动程序不调用 automation.ps1，不驻留。

@@ -78,3 +78,9 @@ python -B tools/database_snapshot.py --restore backups/news-before-upgrade.json 
 通过调度状态接口核对 active、state 与 stop_reason。未持锁时旧 waiting 不表示仍在运行。last_heartbeat_at 仅供核对系统睡眠、关机或退出日志，不能单独证明退出原因。先核对未决投递，勿重复外发。
 
 选稿失败按 docs/ARCHITECTURE.md 的 scoring 系列错误检查返回结构。摘要支持模型选择本篇完整短字段，由程序取回原文。不得放宽引用校验或绕过预算。仅采集出现多个异常时，按环节分别核对。
+
+## Windows 启动程序
+
+项目根目录运行 `.venv\Scripts\python.exe -B tools\build_desktop.py`。构建器使用 Windows .NET Framework 4 的 csc.exe，不联网，核对前端导航和 PowerShell 白名单后生成未签名的本机 GUI 程序。源码仓库忽略程序文件。更新导航或启动器源码后重新构建。只更新网页时启动脚本会检查前端版本。
+
+默认打开首页，传导航 ID 可直达页面，`--menu` 打开选择器，`--stop` 停止工作台。保留现有 Chrome、Python、Node 和 MySQL。移除入口前先关闭选择器，再删除根目录生成的 EXE 和自行创建的快捷方式即可。CMD、正式数据与配置均保留。

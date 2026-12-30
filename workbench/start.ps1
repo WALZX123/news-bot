@@ -1,5 +1,6 @@
 ﻿param([ValidateSet('Start', 'Status', 'Stop', 'Open')][string]$Action = 'Start',
-      [ValidateSet('home','news','research','sources','publish','drafts','batches','reports','automation','settings')][string]$Page = 'home')
+      [ValidateSet('home','news','research','sources','publish','drafts','batches','reports','automation','settings')][string]$Page = 'home',
+      [switch]$AppWindow)
 $ErrorActionPreference = 'Stop'
 $workbenchRoot = (Get-Item -LiteralPath $PSScriptRoot).FullName
 $newsRoot = Split-Path -Parent $workbenchRoot
@@ -64,5 +65,6 @@ if (-not $url) {
     if (-not $url) { throw "工作台未能启动。请查看 $workbenchRoot\runtime 中的日志。" }
 }
 if ($Page -ne 'home') { $url += '#' + $Page }
-Start-Process -FilePath $chrome -ArgumentList @($url)
+$target = if ($AppWindow) { "--app=$url" } else { $url }
+Start-Process -FilePath $chrome -ArgumentList @($target)
 Write-Output $url
