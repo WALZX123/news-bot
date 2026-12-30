@@ -84,11 +84,20 @@ def _displayable(run):
                     for key in ("failures", "failed_sources", "periods")))
 
 
-def _recent_runs(state):
+def _recent_runs(state, *, inactive=True):
     history = state.get("recent_runs", [])
     if not isinstance(history, list):
         return []
-    return [run for run in history if isinstance(run, dict)][:50]
+    runs = [run for run in history if isinstance(run, dict)]
+    started = state.get("pending_started_at")
+    mode = state.get("mode")
+    if inactive and isinstance(started, str) and mode in ("collect", "full"):
+        pending = dict(started_at=started, mode=mode, status="unconfirmed",
+                       message=("本轮结果未写入，请核对入库记录。" if mode == "collect" else
+                                "本轮结果未写入，请先核对推送批次和回执，避免重复发送。"))
+        if _displayable(pending):
+            runs.insert(0, pending)
+    return runs[:50]
 
 
 def _stop_reason(state):
@@ -158,7 +167,7 @@ def scheduler_status(config_path):
                           and mode_request.get("mode") != state.get("mode") else None,
         "stopping": bool(active and state.get("instance") and
                          _read(directory / "automation.stop").get("instance") == state.get("instance")),
-        "recent_runs": [run for run in _recent_runs(state) if _displayable(run)],
+        "recent_runs": [run for run in _recent_runs(state, inactive=not active) if _displayable(run)],
     }
 
 
@@ -243,7 +252,7 @@ def run_scheduler(config, get_config, execute, *, interval=None, collect_only=Fa
                     current = config
                 start = now()
                 attention = current.fetch_task_timeout + current.ai.total_timeout_seconds + 90
-                state.update(state="running", next_run_at=None,
+                state.update(state="running", next_run_at=None, pending_started_at=start.isoformat(),
                              attention_after=(start + timedelta(seconds=attention)).isoformat())
                 publish()
                 done = Event()
@@ -260,13 +269,14 @@ def run_scheduler(config, get_config, execute, *, interval=None, collect_only=Fa
                 ) if field in result}
                 outcome.update(started_at=start.isoformat(), finished_at=now().isoformat(), mode=state["mode"])
                 state["recent_runs"] = [outcome, *state["recent_runs"]][:50]
+                state.pop("pending_started_at")
                 previous_end = time.monotonic()
+                publish()
                 try:
                     current = get_config()
                 except (ValueError, OSError, TypeError):
                     current = config
                 run_at = previous_end + (interval or current.fetch_interval_minutes) * 60
-                publish()
             else:
                 state["stop_reason"] = "signal"
         finally:

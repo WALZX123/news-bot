@@ -117,3 +117,5 @@ ArticleContent.tsx 只在浏览器中筛选段落。src/article_content.py 按�
 ## Windows 入口
 
 tools/Desktop.cs 仅负责页面选择与调用固定的 workbench/start.ps1。tools/build_desktop.py 在构建时从前端读取页面并与 Page 白名单核对。GUI 默认使用 AppWindow 打开 Chrome 独立窗口，CMD 仍以原方式打开标签页。两者共用现有启动锁、版本检查和本机地址检查。启动程序不调用 automation.ps1，不驻留。
+
+调度器在执行前写入 pending_started_at，完成后原子替换状态文件，同步移除标记并保留本轮结果，再读取下一周期配置。失去运行锁后，残留标记在历史中显示为 unconfirmed。重启继承这条记录，不据此重放任务。

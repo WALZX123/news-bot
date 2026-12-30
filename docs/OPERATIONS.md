@@ -84,3 +84,5 @@ python -B tools/database_snapshot.py --restore backups/news-before-upgrade.json 
 项目根目录运行 `.venv\Scripts\python.exe -B tools\build_desktop.py`。构建器使用 Windows .NET Framework 4 的 csc.exe，不联网，核对前端导航和 PowerShell 白名单后生成未签名的本机 GUI 程序。源码仓库忽略程序文件。更新导航或启动器源码后重新构建。只更新网页时启动脚本会检查前端版本。
 
 默认打开首页，传导航 ID 可直达页面，`--menu` 打开选择器，`--stop` 停止工作台。保留现有 Chrome、Python、Node 和 MySQL。移除入口前先关闭选择器，再删除根目录生成的 EXE 和自行创建的快捷方式即可。CMD、正式数据与配置均保留。
+
+调度历史 unconfirmed 表示结果未知，不能推断投递失败。先核对新闻库和发送回执，不凭历史提示手动重发。旧版本缺少开始标记的历史无法追补。

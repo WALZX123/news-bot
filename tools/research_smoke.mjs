@@ -63,6 +63,7 @@ try {
   }
   await until("(location.hash='automation',true)");
   await until("document.body.innerText.includes('上次未记录完整退出过程')");
+  await until("document.querySelector('.operations-history article')?.innerText.includes('结果待核对') && !document.querySelector('.operations-history article:first-of-type .run-counts')");
   await until("document.querySelector('.run-diagnostics summary') && (document.querySelector('.run-diagnostics summary').click(),true)");
   await until("document.body.innerText.includes('新闻 #42 · 当日剩余') && document.body.innerText.includes('新闻 #43 · 引文')");
   console.log('All ten navigation labels and per-article diagnostics OK');

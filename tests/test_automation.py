@@ -13,6 +13,49 @@ from src.config import AppConfig
 
 
 class AutomationTest(unittest.TestCase):
+    def test_killed_run_is_unconfirmed_once_across_restart(self):
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / "config.yaml")
+            code = """
+import os, sys
+from src.config import AppConfig
+from src.automation import run_scheduler
+cfg = AppConfig(config_path=sys.argv[1])
+run_scheduler(cfg, lambda: cfg, lambda collect: os._exit(17))
+"""
+            child = subprocess.run([sys.executable, "-B", "-c", code, path],
+                                   cwd=Path(__file__).resolve().parents[1], timeout=20)
+            self.assertEqual(child.returncode, 17)
+            history = scheduler_status(path)["recent_runs"]
+            self.assertEqual([row["status"] for row in history], ["unconfirmed"])
+            self.assertNotIn("sent", history[0])
+            self.assertNotIn("finished_at", history[0])
+            cfg = AppConfig(config_path=path)
+            for _ in range(2):
+                run_scheduler(cfg, lambda: cfg, self.fail, interrupted=lambda: True)
+                self.assertEqual(scheduler_status(path)["recent_runs"], history)
+
+    def test_completed_result_saved_before_interval_reload(self):
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / "config.yaml")
+            cfg = AppConfig(config_path=path)
+            observed = []
+            finished = False
+
+            def execute(collect_only):
+                nonlocal finished
+                finished = True
+                return {"status": "succeeded", "sent": 2}
+
+            def reload():
+                if finished:
+                    history = scheduler_status(path)["recent_runs"]
+                    observed.extend((r["status"], r["sent"]) for r in history)
+                return cfg
+
+            run_scheduler(cfg, reload, execute, interrupted=lambda: finished)
+            self.assertEqual(observed, [("succeeded", 2)])
+
     def test_exit_reason_distinguishes_signal_error_and_unfinished_state(self):
         with TemporaryDirectory() as directory:
             path = str(Path(directory) / "config.yaml")
@@ -64,6 +107,7 @@ class AutomationTest(unittest.TestCase):
 
             def execute(collect_only):
                 self.assertTrue(collect_only)
+                self.assertEqual(scheduler_status(path)["recent_runs"], [])
                 self.assertEqual(scheduler_status(path)["state"], "running")
                 state = Path(directory) / "runtime" / "automation.json"
                 snapshot = json.loads(state.read_text(encoding="utf-8"))

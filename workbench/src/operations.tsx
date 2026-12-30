@@ -51,7 +51,7 @@ const date = (value?: string | null) => value ? dates.format(new Date(value)) : 
 const modes = { collect: '仅采集', full: '完整流水线' };
 const labels: Record<string, string> = {
   starting: '启动中', running: '执行中', waiting: '等待下次运行', stopped: '已停止', invalid_clock: '运行时间记录异常', stalled: '心跳超时', slow: '本轮耗时异常',
-  succeeded: '完成', failed: '失败', partial: '部分失败', skipped: '无待处理内容', busy: '已有任务执行',
+  unconfirmed: '结果待核对', succeeded: '完成', failed: '失败', partial: '部分失败', skipped: '无待处理内容', busy: '已有任务执行',
 };
 const tabs = [
   { id: 'ai', label: 'AI 模型' }, { id: 'automation', label: '调度参数' },
@@ -277,17 +277,17 @@ export function AutomationPanel({ request }: { request: Request }) {
           <span>最近 {state.recent_runs.length} 轮</span>
           {Array.from(new Set(state.recent_runs.map(r=>r.status))).map(status=>
             <span key={status}>{labels[status] || status} {state.recent_runs.filter(r=>r.status===status).length}</span>)}
-          <span>累计入库 {state.recent_runs.reduce((sum,r)=>sum+(r.inserted??0),0)} 篇</span>
+          <span>已记录入库 {state.recent_runs.reduce((sum,r)=>sum+(r.inserted??0),0)} 篇</span>
           <span>记录错误 {state.recent_runs.reduce((sum,r)=>sum+(r.errors??0),0)} 次</span>
         </div>
         {state.recent_runs.map(run => <article key={run.started_at}>
           <header><strong>{labels[run.status] || run.status}</strong><span>{modes[run.mode]} · {date(run.started_at)}</span></header>
           <p>{run.message}</p>
-          <div className="run-counts"><span>采集 {run.fetched ?? 0}</span><span>入库 {run.inserted ?? 0}</span>
+          {run.status !== 'unconfirmed' && <div className="run-counts"><span>采集 {run.fetched ?? 0}</span><span>入库 {run.inserted ?? 0}</span>
             <span>分析输入 {run.selected ?? 0}</span><span>已确认批次 {run.sent ? 1 : 0}</span>
             {typeof run.visible_links === 'number' && <span>消息原文链接 {run.visible_links}</span>}
             <span>报告 {run.report_count ?? 0}</span>{run.cooldown !== undefined && <span>冷却 {run.cooldown} 路</span>}<span>错误 {run.errors ?? 0}</span>
-            <span>Token（输入 / 输出） {usageText(run.model_usage)}</span></div>
+            <span>Token（输入 / 输出） {usageText(run.model_usage)}</span></div>}
           <StageDetails stages={run.stages} usage={run.model_usage} />
         </article>)}
       </div> : <p className="operation-note">{state ? '调度器完成首轮后会显示执行结果。' : '正在读取运行状态…'}</p>}
