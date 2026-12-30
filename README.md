@@ -1,5 +1,7 @@
 # 新闻机器人
 
+[当前阶段开发目标](docs/DEVELOPMENT_GOALS.md) · [开发进度](docs/PROGRESS.md)
+
 Windows 日常入口为项目根目录的 **新闻机器人.exe**。双击打开独立 Chrome 窗口。按住 Shift 双击或运行 `新闻机器人.exe --menu` 选择页面、停止工作台。自动化仍在「自动化运行」页单独启停。关闭窗口不会关闭后台工作台。
 
 首次从源码部署请先完成下方环境配置，再运行 `.venv\Scripts\python.exe -B tools\build_desktop.py` 生成入口。程序依赖本机项目，移动时保留目录结构。原 CMD 继续用于兼容和排查启动错误。
