@@ -30,4 +30,12 @@ workbench/node_modules/
 workbench/.npm-cache/
 workbench/dist/
 /local-tools/
-/新闻机器人.exe
+# Local Windows builds, shortcuts and editor debris
+*.exe
+*.lnk
+*.tmp
+.vs/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

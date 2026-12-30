@@ -13,10 +13,10 @@ from jinja2 import Environment, FileSystemLoader
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXCLUDED = {".git", ".venv", ".idea", "__pycache__", "backups", ".backups", "runtime",
+EXCLUDED = {".git", ".vs", ".venv", ".idea", "__pycache__", "backups", ".backups", "runtime",
             "private-backup", "node_modules", "dist", "local-tools", ".cache", ".npm-cache", ".pytest_cache"}
 TEXT_TYPES = {".py", ".yaml", ".yml", ".json", ".md", ".txt", ".toml", ".html",
-              ".js", ".mjs", ".ts", ".tsx", ".css", ".ps1", ".cmd", ".lock"}
+              ".js", ".mjs", ".ts", ".tsx", ".css", ".ps1", ".cmd", ".lock", ".cs", ".svg"}
 SECRET_PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_-]{24,}"),
     re.compile(r"access_token=[A-Za-z0-9_-]{24,}"),
@@ -38,7 +38,8 @@ def private_path(path):
     return (bool(EXCLUDED & {part.casefold() for part in path.parts[:-1]}) or
             name.startswith(("config.yaml", "config.yml", "config.local.")) or
             (name.startswith(".env") and name != ".env.example") or
-            any(name.endswith(suffix) for suffix in (".bak", ".dump", ".pfx", ".pem", ".key", ".dpapi")) or
+            name in {"thumbs.db", "desktop.ini", ".ds_store"} or
+            name.endswith((".bak", ".dump", ".pfx", ".pem", ".key", ".dpapi", ".exe", ".lnk", ".tmp")) or
             re.search(r"\.(?:log|sqlite(?:3)?|db)(?:$|[.-])", name) is not None)
 
 
