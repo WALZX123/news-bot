@@ -479,7 +479,7 @@ async function scenario(status, errorMode) {
         self.assertIn('旧版已删除的历史',body)
 
     def test_sources_show_persisted_request_health_and_test_uses_same_collection_limits(self):
-        self.raw.update(rss_sources=[{'name':'example','url':'https://example.org/rss'}],
+        self.raw.update(rss_sources=[{'name':'example','url':'https://example.org/rss','max_response_bytes':8192}],
                         allow_private_rss_hosts=['127.0.0.1'],rss_max_response_bytes=1048576,
                         fetch_task_timeout=45,max_news_age_hours=36)
         self.write_config()
@@ -502,6 +502,7 @@ async function scenario(status, errorMode) {
                                    'csrf_token':self.auth_token(client)})
             self.assertEqual(response.status_code,200)
             self.assertIn('请求与解析成功',response.get_data(as_text=True))
+            self.assertEqual(fetch.call_args.args[0].max_response_bytes, 8192)
             fetch_options = dict(fetch.call_args.kwargs)
             self.assertEqual(expected_path, Path(fetch_options.pop('health_path')).resolve())
             self.assertEqual(fetch_options, {'allow_private_hosts':['127.0.0.1'],

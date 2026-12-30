@@ -11,7 +11,7 @@ import time
 import hashlib
 import subprocess
 from unittest.mock import patch
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from types import SimpleNamespace
 
 from src.config import load_config
@@ -140,15 +140,20 @@ class RSSBoundaryTests(unittest.TestCase):
     def test_filters_and_legacy_wait_do_not_mislabel_a_source(self):
         import sqlite3
         from contextlib import closing
-        from src.fetcher import _write_health, get_source_health
-        source = RSSSource("a", "https://example.org/rss")
+        from email.utils import format_datetime
+        from src.fetcher import fetch_source, get_source_health
         now = datetime.now(timezone.utc)
-        sample = dict(requested=True, parsed=True, entries=2, error="", items=[],
-                      elapsed_ms=12, filters={"expired": 2})
-        with tempfile.TemporaryDirectory() as directory:
+        entries = "".join(
+            f"<item><title>{i}</title><link>https://example.org/{i}</link>"
+            f"<pubDate>{format_datetime(now - timedelta(days=10 if i < 10 else 0))}</pubDate></item>"
+            for i in range(23))
+        feed = f'<rss version="2.0"><channel>{entries}</channel></rss>'.encode()
+        with tempfile.TemporaryDirectory() as directory, self.feed_server({"/rss": (200, {}, feed)}) as base:
             path = Path(directory) / "health.sqlite3"
-            _write_health([(source, sample, now)], path)
-            self.assertEqual(get_source_health(path)["a"]["filters"], {"expired": 2})
+            items = fetch_source(RSSSource("a", base + "/rss"), 15, allow_private_hosts=["127.0.0.1"],
+                                 now=now, health_path=path)
+            self.assertEqual([x.title for x in items], [str(i) for i in range(10, 20)])
+            self.assertEqual(get_source_health(path)["a"]["filters"], {"expired": 10, "unscanned": 3})
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute("UPDATE source_health SET last_error='feed_cooldown'")
             health = get_source_health(path)["a"]

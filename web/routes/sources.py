@@ -79,7 +79,7 @@ def remove_source():
 @sources_bp.post("/test")
 @login_required
 def test_source():
-    from src.config import RSSSource
+    from src.config import probe_source_for
     from src.fetcher import FetchError, fetch_source
     name, url = request.form.get("name", "").strip(), request.form.get("url", "").strip()
     if not url or len(url) > 2048 or len(name) > 128:
@@ -87,7 +87,7 @@ def test_source():
         return redirect(url_for("sources.list_sources"))
     config = get_config()
     try:
-        items = fetch_source(RSSSource(name=name or "test", url=url), config.request_timeout,
+        items = fetch_source(probe_source_for(config.rss_sources, name, url), config.request_timeout,
                              allow_private_hosts=config.allow_private_rss_hosts,
                              max_news_age_hours=config.max_news_age_hours,
                              max_response_bytes=config.rss_max_response_bytes,

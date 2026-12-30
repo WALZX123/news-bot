@@ -67,6 +67,14 @@ class RSSSource:
     max_response_bytes: int | None = None
 
 
+def probe_source_for(sources, name, url):
+    """A probe inherits the strictest saved endpoint limit, never body collection."""
+    url = normalize_http_url(url.strip())
+    limits = [s.max_response_bytes for s in sources
+              if s.max_response_bytes is not None and normalize_http_url(s.url) == url]
+    return RSSSource(name.strip() or "试抓", url, max_response_bytes=min(limits, default=None))
+
+
 @dataclass
 class PushTimeWindow:
     start: int = 0

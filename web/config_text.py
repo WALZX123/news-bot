@@ -172,12 +172,17 @@ def _source_layout(text, root, sequence):
     if len(dashes) != len(sequence.value):
         raise ConfigTextError("源列表布局无法安全局部修改，请通过本地私密配置编辑。原文件未修改。")
     for item, dash in zip(sequence.value, dashes):
-        if not isinstance(item, MappingNode) or item.flow_style or {key.value for key, _ in item.value} != {'name', 'url'}:
-            raise ConfigTextError("源管理只支持由 name/url 组成的普通块式列表项。原文件未修改。")
+        if not isinstance(item, MappingNode) or item.flow_style or not (
+                {"name", "url"} <= {key.value for key, _ in item.value}
+                <= {"name", "url", "max_response_bytes", "local_body"}):
+            raise ConfigTextError("源管理只支持含 name/url 和可选上限、正文设置的块式列表项。原文件未修改。")
         for key, value in item.value:
-            if (not isinstance(value, ScalarNode) or value.tag != 'tag:yaml.org,2002:str'
+            kind = {"max_response_bytes": "int", "local_body": "bool"}.get(key.value, "str")
+            if key.value == "max_response_bytes" and value.tag == "tag:yaml.org,2002:null":
+                kind = "null"
+            if (not isinstance(value, ScalarNode) or value.tag != "tag:yaml.org,2002:" + kind
                     or value.start_mark.line != value.end_mark.line or key.start_mark.line != value.start_mark.line):
-                raise ConfigTextError("源管理只支持单行 name/url 字段。原文件未修改。")
+                raise ConfigTextError("请检查订阅字段类型和单行格式。原文件未修改。")
         start = _line_start(text, dash.start_mark.index)
         end = _line_end(text, max(value.end_mark.index for _, value in item.value))
         entries.append((item, start, end, dash.start_mark.column))
@@ -208,6 +213,9 @@ def edit_source(text, old_name, name, url):
         fields = {key.value: value for key, value in item.value}
         if fields["name"].value != old_name:
             continue
+        if ("local_body" in fields and yaml.safe_load(fields["local_body"].value)
+                and fields["url"].value != url):
+            raise ConfigTextError("请先关闭原来源的正文保存，再修改网址。新来源须单独确认正文许可。")
         return _replace(text, [(fields[key].start_mark.index, fields[key].end_mark.index,
                                 json.dumps(value, ensure_ascii=False))
                                for key, value in (("name", name), ("url", url))])

@@ -203,9 +203,12 @@ def run_pipeline(config, *, storage=None, fetch_only=False, enrich=False, now=No
             result['errors'] += 1
         if fetch_only:
             if collection_failed:
-                return dict(result, status="failed", message="采集或入库失败，未消费待处理记录")
-            if result["errors"]:
-                return dict(result, status="partial", message="部分来源或稿件处理失败，其余采集结果已保存")
+                result.update(status="failed", message="采集或入库失败，未消费待处理记录")
+            elif result["errors"]:
+                result.update(status="partial", message="部分来源或稿件处理失败，其余采集结果已保存")
+            if collection_failed or result["errors"]:
+                describe_issues(result)
+                return result
             if result.get("cooldown") and result["cooldown"] == len(config.rss_sources):
                 return dict(result, status="skipped", message="全部来源正在冷却，未重复请求")
             return dict(result, status="succeeded", message="采集已入库；待分析记录保留")

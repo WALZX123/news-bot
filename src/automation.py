@@ -111,6 +111,14 @@ def scheduler_status(config_path):
     mode_request = _read(directory / "automation.mode")
     heartbeat = state.get("heartbeat_at")
     invalid_clock = stalled = slow = False
+    last_heartbeat = None
+    if not active and heartbeat:
+        try:
+            stamp = datetime.fromisoformat(heartbeat)
+            if stamp.tzinfo and stamp <= datetime.now(timezone.utc):
+                last_heartbeat = stamp.isoformat()
+        except (ValueError, TypeError, OverflowError):
+            pass
     if active:
         now = datetime.now(timezone.utc)
         try:
@@ -145,6 +153,7 @@ def scheduler_status(config_path):
         "started_at": state.get("started_at") if active else None,
         "next_run_at": state.get("next_run_at") if active else None,
         "heartbeat_at": heartbeat if active else None,
+        "last_heartbeat_at": last_heartbeat,
         "requested_mode": mode_request.get("mode") if active and mode_request.get("instance") == state.get("instance")
                           and mode_request.get("mode") != state.get("mode") else None,
         "stopping": bool(active and state.get("instance") and

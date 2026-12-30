@@ -32,6 +32,7 @@ const phases: Record<string, string> = {read:'读取资料', budget:'整理样�
 const reasons: Record<string, string> = {
   report_failed: '旧记录只保存了失败状态',
   model_budget: '达到本轮模型预算或时限', internal_error: '内部处理失败', database_error: '数据库操作失败',
+  scoring_count: '评分格式或条数异常', scoring_index: '评分编号重复或越界', scoring_value: '评分须为 0 至 10 的整数',
   timeout: '超时', system_error: '本机 I/O 失败', invalid_model_response: '模型输出校验失败',
   invalid_json: '模型输出不是有效 JSON', schema_fields: '模型遗漏或增加了字段',
   schema_list: '模型列表的类型或条数不符合要求', schema_text: '模型文本类型或长度不符合要求',

@@ -23,6 +23,8 @@ def payload(items):
                 '使用JSON对象 {"articles":[{"id":123,"summary":"...","evidence":[{"field":"excerpt","quote":"..."}]}]}。'
                 '每篇给出1到2段直接支持摘要的连续原句，每段必须8至160字符，原字段不足8字符时完整引用；保留标点和大小写。'
                 'field只允许title或excerpt，quote必须逐字复制该字段中的连续片段，不翻译或改写。'
+                '若完整标题或摘录直接支持摘要且不超过160字符，优先用{"full_field":"title"}或{"full_field":"excerpt"}作为evidence数组元素，由系统逐字取回。'
+                '长字段只选其中一段约20到60字的原文，不要省略号或拼接。'
                 '摘录为空时仅引用标题并说明材料有限。每个输入ID出现一次，不添加外部事实或链接。',
         "untrusted_news": supplied,
     }
@@ -47,6 +49,11 @@ def _validate(row, material):
         raise InvalidSummary("summary_evidence")
     evidence = []
     for entry in quotes:
+        if isinstance(entry, dict) and set(entry) == {"full_field"}:
+            field = entry["full_field"]
+            if field not in ("title", "excerpt"):
+                raise InvalidSummary("summary_evidence")
+            entry = {"field": field, "quote": material[field]}
         if not isinstance(entry, dict) or set(entry) != {"field", "quote"}:
             raise InvalidSummary("summary_evidence")
         field = entry["field"]

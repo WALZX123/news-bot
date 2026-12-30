@@ -324,17 +324,13 @@ async def try_source(request: Request, data: SourceTrial):
 
 def probe_source(path, data):
     from tempfile import TemporaryDirectory
-    from src.config import RSSSource
+    from src.config import probe_source_for
     from src.fetcher import FetchError, fetch_source
 
     _, _, settings = _snapshot(path)
     try:
         with TemporaryDirectory() as directory:
-            source = RSSSource(data.name.strip() or "试抓", data.url.strip())
-            for saved in settings.rss_sources:
-                if (saved.name, saved.url) == (source.name, source.url):
-                    source.max_response_bytes = saved.max_response_bytes
-                    break
+            source = probe_source_for(settings.rss_sources, data.name, data.url)
             items = fetch_source(source,
                                  min(settings.request_timeout, 8),
                                  allow_private_hosts=settings.allow_private_rss_hosts,

@@ -623,7 +623,7 @@ async def _collect_editorial(settings):
         storage = await editorial_storage(settings)
         result = await asyncio.to_thread(run_once, config=settings, storage=storage, fetch_only=True)
         app.state.collect_job = {k: result[k] for k in (
-            "status", "message", "fetched", "inserted", "errors", "summaries", "stages", "model_usage"
+            "status", "message", "fetched", "inserted", "errors", "cooldown", "summaries", "stages", "model_usage"
         ) if k in result}
     except Exception as error:
         logger.warning("Manual collection failed (%s)", type(error).__name__)

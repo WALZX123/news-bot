@@ -8,7 +8,7 @@ type Request = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Entry = { id: number; title: string; source: string };
 type Summary = { status: string; summary: string | null; evidence?: {field: 'title' | 'excerpt'; quote: string}[] };
 type Preview = { id: string; count: number; markdown: string; visible_links: number };
-type Job = { status: string; message?: string; fetched?: number; inserted?: number; summaries?: number; errors?: number;
+type Job = { cooldown?: number; status: string; message?: string; fetched?: number; inserted?: number; summaries?: number; errors?: number;
   stages?: Stage[]; model_usage?: ModelUsage[] };
 
 const post = (data: object = {}): RequestInit => ({
@@ -129,8 +129,7 @@ export function CollectControl({request, completed}: {request: Request; complete
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
-  const waiting = value?.stages?.find(step => step.stage === 'collection')?.failed_sources
-    ?.filter(row => row.code === 'feed_cooldown' || row.code === 'site_cooldown').length ?? 0;
+  const waiting = value?.cooldown ?? 0;
   return <><section className="card editorial-collect">
     <div><strong>立即采集 · 仅入库</strong><p>{value?.status === 'running' ? '正在采集…'
       : value?.status === 'idle' || !value ? '遵守站点访问间隔，不调用模型，不向钉钉发送消息。'
@@ -139,7 +138,7 @@ export function CollectControl({request, completed}: {request: Request; complete
         : value.message}</p></div>
     <button className="button secondary" onClick={collect} disabled={busy || value?.status === 'running'}><RefreshCw size={16} />立即采集</button>
     {(error || problem) && <p className="operation-alert error" role="alert">{error || problem}</p>}
-  </section><StageDetails stages={value?.stages} usage={value?.model_usage} /></>;
+  </section>{!!value?.errors && <p role="status">{value.message}</p>}<StageDetails stages={value?.stages} usage={value?.model_usage} /></>;
 }
 
 export function PublishingDesk({items, setItems, request, browse, onSent, render}: {

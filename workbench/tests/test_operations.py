@@ -393,6 +393,13 @@ reports:
             self.assertEqual(422, self.client.post("/editorial/automation",
                              json={"action": "full"}).status_code)
 
+    def test_unowned_draft_is_never_claimed_by_active_database(self):
+        with service.draft_db() as db:
+            key = db.execute("""INSERT INTO drafts(title,body,article_ids,updated_at)
+                                VALUES ('legacy','text','[1]','2026-01-01')""").lastrowid
+        self.assertEqual(404, self.client.get(f"/drafts/{key}").status_code)
+        self.assertEqual([], self.client.get("/drafts").json())
+
     def test_draft_workspace_isolation(self):
         from dataclasses import replace
         row = self.client.post("/drafts", json={}).json()
@@ -448,6 +455,20 @@ reports:
                 db.execute("INSERT INTO rules VALUES (?,?,?)", (origin,now+600,"User-agent: *\nDisallow: /feed"))
                 db.commit()
                 self.assertEqual(self.client.get("/access").json()["rows"][0]["state"], "restricted")
+
+    def test_trial_and_edit_preserve_saved_limit(self):
+        path = "/manage/sources"
+        with self.path.open("a", encoding="utf-8") as config:
+            config.write("\nrss_sources:\n  - name: demo\n    url: https://example.org/a\n    max_response_bytes: 8192\n")
+        revision = self.client.get(path).json()["revision"]
+        body = {"name": "next", "url": "https://example.org/a"}
+        with patch("src.fetcher.fetch_source", return_value=[]) as fetch:
+            trial = self.client.post(path + "/test", json=body)
+        self.assertEqual(200, trial.status_code, trial.text)
+        self.assertEqual(8192, fetch.call_args.args[0].max_response_bytes)
+        edited = self.client.put(path, json={**body, "original": "demo", "revision": revision})
+        self.assertEqual(200, edited.status_code, edited.text)
+        self.assertIn("max_response_bytes: 8192", self.path.read_text(encoding="utf-8"))
 
     def test_source_management_and_trial_keep_other_settings(self):
         path = "/manage/sources"

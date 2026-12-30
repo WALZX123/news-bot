@@ -90,6 +90,10 @@ ArticleContent.tsx 只在浏览器中筛选段落。src/article_content.py 按�
 
 | 错误码 | 核查位置与处理 |
 |---|---|
+| scoring_count / scoring_index / scoring_value | src/analyzer.py 校验每批评分条数、编号唯一性和整数范围。只接受数组或仅含 scores 的对象，不填补缺失评分 |
+| summary_quote_length | src/summary_validation.py 检查引文长度。full_field 仅从对应新闻取完整标题或摘录，仍执行长度、原文和重复检查 |
+| server_backoff | 来源要求退避，等候服务端允许的下一次访问 |
+| rss_cooldown | 所有来源都在冷却，未请求。src/diagnostics.py 统计冷却数量，两个页面读取结果 |
 | summary_identity / summary_missing | 核对整组编号是否合法，或模型是否遗漏个别新闻 |
 | summary_text / summary_evidence / summary_quote / summary_duplicate | 检查摘要格式、证据结构、逐字引用与去重 |
 | summary_lease | 写入时处理权已变更，刷新后核对实际缓存 |

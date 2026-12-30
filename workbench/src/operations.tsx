@@ -40,7 +40,7 @@ type Automation = {
   stop_reason?: keyof typeof stopReasons | null;
   active: boolean; state: string; mode: 'collect' | 'full' | null;
   started_at: string | null; next_run_at: string | null; recent_runs: Run[];
-  heartbeat_at?: string | null; requested_mode?: 'collect' | 'full' | null; stopping?: boolean;
+  last_heartbeat_at?: string | null; heartbeat_at?: string | null; requested_mode?: 'collect' | 'full' | null; stopping?: boolean;
 };
 
 const dates = new Intl.DateTimeFormat('zh-CN', {
@@ -266,6 +266,7 @@ export function AutomationPanel({ request }: { request: Request }) {
       <p className="operation-note">仅采集只入库。完整模式在窗口内可调用模型、生成报告并推送到钉钉。两种模式共用站点访问限制。</p>
       {state?.state==='invalid_clock' && <p className="operation-alert">自动化仍持有运行锁，无法判断心跳或任务耗时。请先核查运行记录，勿重复启动。</p>}
       {!state?.active && state?.stop_reason && <p className="operation-note">{stopReasons[state.stop_reason]}</p>}
+      {state?.last_heartbeat_at && <p className="operation-note">上次运行最后心跳 {date(state.last_heartbeat_at)}，当前已停止。</p>}
       {state?.heartbeat_at && <p className="operation-note">最近心跳 {date(state.heartbeat_at)}</p>}
       {state?.requested_mode && <p className="operation-alert">本轮结束后切换到{modes[state.requested_mode]}。</p>}
       {state?.stopping && <p className="operation-alert">本轮结束后停止。</p>}
